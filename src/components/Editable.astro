@@ -1,0 +1,9 @@
+---
+// Wraps a block whose source is a Markdown file. In `npm run dev` the block is
+// marked so the local editor can offer an Edit button; in production builds
+// this renders the slot with no extra attributes.
+interface Props { src?: string; class?: string; as?: 'div' | 'article' | 'section' }
+const { src, class: cls, as: Tag = 'div' } = Astro.props;
+const editSrc = import.meta.env.DEV ? src : undefined;
+---
+<Tag class={cls} data-edit-src={editSrc}><slot /></Tag>

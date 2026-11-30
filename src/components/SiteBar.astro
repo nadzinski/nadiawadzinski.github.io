@@ -1,0 +1,21 @@
+---
+import { Image } from 'astro:assets';
+import avatar from '../assets/avatar.jpg';
+
+interface Props { back?: { href: string; label: string } }
+const { back } = Astro.props;
+---
+<header class="site row">
+  <a href="/" aria-label="Home"><Image src={avatar} alt="" width={36} height={36} densities={[1, 2]} /></a>
+  <div class="bar"><a href="/">Nadia Wadzinski</a>{back && <a class="back" href={back.href}>{back.label}</a>}</div>
+</header>
+
+<style>
+  .site { align-items: center; font-family: var(--mono); font-size: 13px; padding-bottom: 18px; border-bottom: 1px solid var(--c-rule); }
+  .site img { width: 36px; height: 36px; border-radius: 50%; display: block; object-fit: cover; }
+  .bar { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .site a { text-decoration: none; color: var(--c-ink); }
+  .site a:hover { color: var(--c-accent); }
+  .back { color: var(--c-soft); }
+  @media (max-width: 820px) { .site { grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; } }
+</style>

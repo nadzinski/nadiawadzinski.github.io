@@ -1,0 +1,20 @@
+{
+  "name": "nadiawadzinski-com",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro check && astro build",
+    "preview": "astro preview",
+    "preview:drafts": "PUBLIC_SHOW_DRAFTS=true astro build && astro preview"
+  },
+  "dependencies": {
+    "astro": "7.4.10",
+    "@astrojs/mdx": "8.1.4",
+    "@astrojs/rss": "4.0.19"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "typescript": "6.0.3"
+  }
+}

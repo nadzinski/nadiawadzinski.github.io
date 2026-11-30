@@ -1,0 +1,81 @@
+/* Paper by default; Midnight when the visitor's system is in dark mode. */
+:root {
+  --c-bg: #f6f6f3; --c-ink: #1c1c1a; --c-soft: #4b4b46; --c-mute: #76766f;
+  --c-rule: #dcdad3; --c-faint: #eae9e3; --c-accent: #353b9e; --c-code: #eeede8;
+  --c-uline: #bdbfd8; --c-sel: #e2e2f0; --c-str: #8a3b6e; --c-fig: #fbfbf9;
+  --c-accmid: #6f74c4; --c-acclt: #b8bae0; --c-tree: #cbcac2;
+  --mono: "Red Hat Mono", ui-monospace, Menlo, monospace;
+  --serif: "PT Serif", Georgia, serif;
+  --text: 17.5px; /* body text size; smaller on phones (see below) */
+  --gutter: 140px;
+  --gap: 40px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-bg: #14171f; --c-ink: #e7e9ef; --c-soft: #b4b9c6; --c-mute: #8a90a0;
+    --c-rule: #2b303c; --c-faint: #1d212b; --c-accent: #9ea8ff; --c-code: #1b1f29;
+    --c-uline: #4d548a; --c-sel: #2f3566; --c-str: #e39ac4; --c-fig: #191d26;
+    --c-accmid: #6d76c9; --c-acclt: #3d4370; --c-tree: #3a4050;
+    color-scheme: dark;
+  }
+}
+
+/* Inline SVG figures can be drawn with the Paper hex values; these rules swap
+   them for the current palette so figures follow dark mode too. */
+svg [fill="#1c1c1a"]{fill:var(--c-ink)} svg [stroke="#1c1c1a"]{stroke:var(--c-ink)}
+svg [fill="#4b4b46"]{fill:var(--c-soft)} svg [stroke="#4b4b46"]{stroke:var(--c-soft)}
+svg [fill="#76766f"]{fill:var(--c-mute)} svg [stroke="#76766f"]{stroke:var(--c-mute)}
+svg [fill="#dcdad3"]{fill:var(--c-rule)} svg [stroke="#dcdad3"]{stroke:var(--c-rule)}
+svg [fill="#eae9e3"]{fill:var(--c-faint)} svg [stroke="#eae9e3"]{stroke:var(--c-faint)}
+svg [fill="#353b9e"]{fill:var(--c-accent)} svg [stroke="#353b9e"]{stroke:var(--c-accent)}
+svg [fill="#6f74c4"]{fill:var(--c-accmid)} svg [stroke="#6f74c4"]{stroke:var(--c-accmid)}
+svg [fill="#b8bae0"]{fill:var(--c-acclt)} svg [stroke="#b8bae0"]{stroke:var(--c-acclt)}
+svg [fill="#cbcac2"]{fill:var(--c-tree)} svg [stroke="#cbcac2"]{stroke:var(--c-tree)}
+svg [fill="#8a3b6e"]{fill:var(--c-str)} svg [stroke="#8a3b6e"]{stroke:var(--c-str)}
+
+/* Code: Shiki's css-variables theme, mapped onto the palette. */
+:root {
+  --astro-code-foreground: var(--c-ink);
+  --astro-code-background: var(--c-code);
+  --astro-code-token-keyword: var(--c-accent);
+  --astro-code-token-string: var(--c-str);
+  --astro-code-token-string-expression: var(--c-str);
+  --astro-code-token-comment: var(--c-mute);
+  --astro-code-token-constant: var(--c-soft);
+  --astro-code-token-function: var(--c-ink);
+  --astro-code-token-parameter: var(--c-ink);
+  --astro-code-token-punctuation: var(--c-soft);
+  --astro-code-token-link: var(--c-accent);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+body { margin: 0; background: var(--c-bg); color: var(--c-ink); font: 400 var(--text)/1.62 var(--serif); font-feature-settings: "kern"; }
+a { color: var(--c-ink); text-decoration: underline; text-decoration-color: var(--c-uline); text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color .15s, color .15s; }
+a:hover { color: var(--c-accent); text-decoration-color: var(--c-accent); }
+a:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+::selection { background: var(--c-sel); color: var(--c-ink); }
+img { max-width: 100%; }
+
+.wrap { max-width: 1000px; margin: 0 auto; padding: 56px 32px 80px; }
+.row { display: grid; grid-template-columns: var(--gutter) minmax(0, 660px); column-gap: var(--gap); }
+.gut { font-family: var(--mono); font-size: 13px; color: var(--c-mute); padding-top: 3px; }
+p { margin: 0 0 1em; }
+
+/* One-line section links */
+nav.toc { padding: 14px 0 15px; border-bottom: 1px solid var(--c-rule); }
+.toc p { display: flex; flex-wrap: wrap; row-gap: 2px; margin: 0; font-family: var(--mono); font-size: 13px; line-height: 1.7; color: var(--c-mute); }
+.toc a { text-decoration: none; color: var(--c-ink); white-space: nowrap; }
+.toc a:hover { color: var(--c-accent); }
+.toc .sep { margin: 0 .55em; color: var(--c-mute); }
+
+footer.site-foot { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--c-rule); font-family: var(--mono); font-size: 12.5px; color: var(--c-mute); }
+footer.site-foot a { color: var(--c-soft); }
+
+@media (max-width: 820px) {
+  :root { --text: 16px; }
+  .wrap { padding: 28px 20px 56px; }
+  .row { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
+  .row > .gut, .toc > div:first-child, footer.site-foot > div:first-child { display: none; }
+}

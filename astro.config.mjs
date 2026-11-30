@@ -1,0 +1,67 @@
+import { defineConfig } from 'astro/config';
+import mdx from '@astrojs/mdx';
+import editMode from './src/editor/integration.mjs';
+import { cp, access } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * annotated-llm/ lives at the repo root and is written by the annotated-llm
+ * repository's publish workflow (rsync + push). Astro doesn't know about it, so
+ * after every build we copy it into the output unchanged.
+ */
+function annotatedLlmPassthrough() {
+  return {
+    name: 'annotated-llm-passthrough',
+    hooks: {
+      'astro:build:done': async ({ dir, logger }) => {
+        const src = new URL('./annotated-llm/', import.meta.url);
+        try {
+          await access(src);
+        } catch {
+          logger.warn('annotated-llm/ not found; skipping copy');
+          return;
+        }
+        await cp(fileURLToPath(src), fileURLToPath(new URL('./annotated-llm/', dir)), { recursive: true });
+        logger.info('copied annotated-llm/ into the build');
+      },
+    },
+  };
+}
+
+/**
+ * Code fences can carry a caption and a filename:
+ *   ```python title="tracing.py" caption="Setting up a tracer"
+ * which renders as a numbered "Listing N." block.
+ */
+const listingCaptions = {
+  name: 'listing-captions',
+  root(root) {
+    const raw = this.options.meta?.__raw ?? '';
+    const attr = (k) => raw.match(new RegExp(`${k}="([^"]*)"`))?.[1];
+    const title = attr('title');
+    const caption = attr('caption');
+    if (!title && !caption) return;
+    const pre = root.children[0];
+    const left = { type: 'element', tagName: 'span', properties: {}, children: [
+      { type: 'element', tagName: 'b', properties: {}, children: [] },
+      { type: 'text', value: caption ?? '' },
+    ] };
+    const right = { type: 'element', tagName: 'span', properties: { className: ['f'] }, children: [{ type: 'text', value: title ?? '' }] };
+    root.children = [{
+      type: 'element', tagName: 'div', properties: { className: ['listing'] },
+      children: [{ type: 'element', tagName: 'p', properties: { className: ['cap'] }, children: [left, right] }, pre],
+    }];
+  },
+};
+
+export default defineConfig({
+  site: 'https://nadiawadzinski.com',
+  devToolbar: { enabled: false },
+  integrations: [mdx(), annotatedLlmPassthrough(), editMode()],
+  markdown: {
+    shikiConfig: {
+      theme: 'css-variables',
+      transformers: [listingCaptions],
+    },
+  },
+});

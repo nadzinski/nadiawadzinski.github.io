@@ -1,0 +1,47 @@
+---
+import '../styles/global.css';
+import { getTagline } from '../lib/site';
+import { hasPosts } from '../lib/posts';
+import BackToTop from '../components/BackToTop.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+const SITE = 'Nadia Wadzinski';
+const { title, description = await getTagline() } = Astro.props;
+const fullTitle = title ? `${title} · ${SITE}` : SITE;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const blog = await hasPosts();
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {blog && <link rel="alternate" type="application/rss+xml" title={SITE} href="/rss.xml" />}
+    <meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14171f" media="(prefers-color-scheme: dark)" />
+    <meta property="og:title" content={title ?? SITE} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div class="wrap">
+      <slot />
+      <footer class="site-foot row">
+        <div></div>
+        <div>
+          <a href="/">Nadia Wadzinski</a>{" · "}Seattle{" · "}<a href="mailto:nadia.wadzinski@gmail.com">nadia.wadzinski@gmail.com</a>{blog && <>{" · "}<a href="/rss.xml">RSS</a></>}
+        </div>
+      </footer>
+    </div>
+    <BackToTop />
+  </body>
+</html>
