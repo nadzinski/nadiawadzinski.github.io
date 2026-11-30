@@ -130,9 +130,19 @@ const sections = [
   if (more && toggle) {
     const label = toggle.querySelector('.label')!;
     const arrow = toggle.querySelector('.arrow')!;
+    // Links visible in the faded preview stay clickable; links hidden below the
+    // cut are taken out of the tab order until the text is expanded.
+    const COLLAPSED_EM = 6.8; // keep in sync with .more.is-collapsed height
+    const updateLinks = (open: boolean) => {
+      const cut = more.getBoundingClientRect().top + COLLAPSED_EM * parseFloat(getComputedStyle(more).fontSize);
+      for (const a of more.querySelectorAll('a')) {
+        if (open || a.getBoundingClientRect().top < cut - 4) a.removeAttribute('tabindex');
+        else a.tabIndex = -1;
+      }
+    };
     const setOpen = (open: boolean) => {
       more.classList.toggle('is-collapsed', !open);
-      more.inert = !open; // keep hidden links out of the tab order
+      updateLinks(open);
       toggle.setAttribute('aria-expanded', String(open));
       label.textContent = open ? 'Show less' : 'Read more';
       arrow.textContent = open ? '↑' : '↓';
@@ -140,6 +150,7 @@ const sections = [
     setOpen(false);
     toggle.hidden = false;
     toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+    addEventListener('resize', () => updateLinks(toggle.getAttribute('aria-expanded') === 'true'));
   }
 </script>
 
@@ -160,7 +171,7 @@ const sections = [
   h2 { font-size: 17px; font-weight: 700; margin: 0 0 18px; line-height: 1.4; }
   /* Collapsible About: a faded preview of the next paragraph, then "Read more". */
   :global(.intro) .more { overflow: hidden; interpolate-size: allow-keywords; transition: height .35s ease; height: auto; }
-  :global(.intro) .more.is-collapsed { height: 5.2em; -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); }
+  :global(.intro) .more.is-collapsed { height: 6.8em; -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); }
   .more-toggle { display: inline-flex; align-items: baseline; gap: 6px; margin: 2px 0 0; padding: 4px 0; background: none; border: 0; cursor: pointer;
     font: 400 13px/1.4 var(--mono); color: var(--c-soft); transition: color .15s; }
   .more-toggle:hover { color: var(--c-accent); }
