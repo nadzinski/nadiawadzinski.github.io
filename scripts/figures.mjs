@@ -4,6 +4,7 @@
 //
 //   npm run figures            every post with figures
 //   npm run figures <post>     one post
+//   npm run figures <post> <figure> ...   only those figures of one post
 //
 // Each post with figures has src/figures/<post>/index.mjs, whose default export
 // maps each figure name to a function that draws it. The drawings are made in
@@ -44,7 +45,7 @@ const style = kit.withStyle(kit.penStyle, {
   },
 });
 
-const only = process.argv[2];
+const [only, ...names] = process.argv.slice(2);
 const own = resolve(ROOT, 'src/figures');
 let written = 0;
 for (const post of (await readdir(own, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
@@ -53,12 +54,13 @@ for (const post of (await readdir(own, { withFileTypes: true })).filter((d) => d
   try { await access(index); } catch { continue; }
   const figures = await (await import(pathToFileURL(index).href)).default({ kit, load, style });
   for (const [name, draw] of Object.entries(figures)) {
+    if (names.length && !names.includes(name)) continue;
     for (const target of ['reading', 'phone']) {
       const svg = draw(target, `${name}-${target}`);
       await writeFile(resolve(own, post, `${name}-${target}.svg`), svg + '\n', 'utf8');
       written++;
     }
   }
-  console.log(`${post}: ${Object.keys(figures).join(', ')}`);
+  console.log(`${post}: ${(names.length ? names : Object.keys(figures)).join(', ')}`);
 }
 console.log(`wrote ${written} SVGs to src/figures/`);

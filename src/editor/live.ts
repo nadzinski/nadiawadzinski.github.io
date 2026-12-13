@@ -13,7 +13,7 @@
 // typing Markdown works too: *word* comes back in italics after the save.
 //
 // The page reloads after a save (the dev server re-renders it), and live edit
-// resumes with the cursor where it was.
+// resumes with the cursor where it was: Save never leaves live edit; Done does.
 
 import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, type SourceBlock } from './blocks';
 
@@ -188,13 +188,25 @@ function placeCaret(target: HTMLElement, offset: number) {
 // ── Live edit ─────────────────────────────────────────────────────────────
 let active = false;
 
+/**
+ * Come back into live edit after the reload that follows a save. The note
+ * left by save() is kept for a few seconds after resuming, not removed at
+ * once: the dev server can reload the page more than once for one save, and
+ * each reload should resume. A note older than RESUME_FOR is stale and ignored.
+ */
+const RESUME_FOR = 20_000, KEEP_NOTE = 6_000;
 export function resumeLive() {
-  let caret: Caret | null = null;
-  try { caret = JSON.parse(sessionStorage.getItem(RESUME) ?? 'null'); } catch {}
-  sessionStorage.removeItem(RESUME);
-  if (!caret) return;
-  const article = [...document.querySelectorAll<HTMLElement>('article[data-edit-src]')].find((a) => a.dataset.editSrc === caret!.path);
-  if (article) enterLive(article, caret);
+  let note: (Caret & { at?: number }) | null = null;
+  try { note = JSON.parse(sessionStorage.getItem(RESUME) ?? 'null'); } catch {}
+  if (!note || !(Date.now() - (note.at ?? 0) < RESUME_FOR)) { sessionStorage.removeItem(RESUME); return; }
+  const article = [...document.querySelectorAll<HTMLElement>('article[data-edit-src]')].find((a) => a.dataset.editSrc === note!.path);
+  if (!article) { console.warn('live edit: saved, but this page has no article for', note.path); return; }
+  console.info('live edit: resuming after save');
+  enterLive(article, note);
+  const at = note.at;
+  setTimeout(() => {
+    try { if (JSON.parse(sessionStorage.getItem(RESUME) ?? 'null')?.at === at) sessionStorage.removeItem(RESUME); } catch {}
+  }, KEEP_NOTE);
 }
 
 export async function enterLive(article: HTMLElement, resume?: Caret) {
@@ -576,19 +588,32 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
 
     saveBtn.disabled = true;
     setStatus('saving…');
+    const caret = caretNow(walkUnits(prose), path);
     try {
       const disk = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { headers: H }).then((r) => r.text());
       if (disk !== source && !confirm(`${path} changed on disk since live edit started. Save anyway, replacing those changes?`)) {
         setStatus('not saved: the file changed on disk'); return;
       }
-      const r = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: H, body: out });
-      if (!r.ok) { setStatus(`error: ${await r.text()}`); return; }
+      // The dev server reloads the page as soon as the file changes, which can
+      // be before the reply to this request arrives. So before writing, leave
+      // the note that brings live edit back after the reload, and stop
+      // guarding against leaving with unsaved changes (they are being saved).
+      sessionStorage.setItem(RESUME, JSON.stringify({ ...(caret ?? { path, unit: -1, offset: 0 }), at: Date.now() }));
       dirty = false;
-      const caret = caretNow(walkUnits(prose), path);
-      sessionStorage.setItem(RESUME, JSON.stringify(caret ?? { path, unit: -1, offset: 0 }));
+      const r = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: H, body: out });
+      if (!r.ok) {
+        sessionStorage.removeItem(RESUME);
+        dirty = true;
+        setStatus(`error: ${await r.text()}`);
+        return;
+      }
       setStatus('saved, reloading…', true);
       // The dev server reloads the page; this is a fallback.
       setTimeout(() => location.reload(), 2000);
+    } catch (err) {
+      sessionStorage.removeItem(RESUME);
+      dirty = true;
+      setStatus(`error: ${(err as Error).message}`);
     } finally { saveBtn.disabled = false; }
   }
 
