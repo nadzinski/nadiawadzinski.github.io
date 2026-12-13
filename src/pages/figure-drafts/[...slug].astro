@@ -1,0 +1,321 @@
+---
+// Review page for draft figures in figure-drafts/ (see its README), under
+// `npm run dev` only: production builds get no pages from this route.
+// Each figure is shown with the paragraphs it sits between in its post, then
+// each version in a frame like the post's, at desktop or phone width.
+//
+// Versions are found by their meta.json. The figure modules themselves are
+// loaded by URL in the browser, never imported here, so a production build
+// doesn't try to resolve their ~primer imports.
+import Base from '../../layouts/Base.astro';
+import '../../styles/prose.css';
+
+export async function getStaticPaths() {
+  return import.meta.env.DEV ? [{ params: { slug: undefined } }] : [];
+}
+
+interface Meta { title?: string; summary?: string; relationships?: string[]; tryThis?: string[]; notes?: string[] }
+interface Version { folder: string; src: string; id: string; meta: Meta }
+interface Draft { name: string; post?: string; before?: string; after?: string; versions: Version[] }
+
+const metas = import.meta.glob<Meta>('/figure-drafts/*/*/meta.json', { eager: true, import: 'default' });
+const posts = import.meta.glob<string>('/src/content/writing/**/*.{md,mdx}', { eager: true, query: '?raw', import: 'default' });
+
+const plainText = (md: string) => md.replace(/\[\^(?:margin|footnote):[^\]]*\]/g, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim();
+
+// The paragraphs around ::figure[name] in the post that uses it.
+function context(name: string) {
+  for (const [file, text] of Object.entries(posts)) {
+    const blocks = text.split(/\n\s*\n/).map((b) => b.trim());
+    const at = blocks.findIndex((b) => b.startsWith(`::figure[${name}]`));
+    if (at < 0) continue;
+    const prose = (b?: string) => (b && !/^(::|\[\^|#)/.test(b) ? plainText(b) : undefined);
+    return { post: file.replace(/^\/src\/content\/writing\//, '').replace(/\.mdx?$/, ''), before: prose(blocks[at - 1]) ?? prose(blocks[at - 2]), after: prose(blocks[at + 1]) };
+  }
+  return {};
+}
+
+const byFigure = new Map<string, Version[]>();
+for (const [path, meta] of Object.entries(metas).sort(([a], [b]) => a.localeCompare(b))) {
+  const [, , name, folder] = path.split('/');
+  if (name.startsWith('_') || folder.startsWith('_')) continue;
+  if (!byFigure.has(name)) byFigure.set(name, []);
+  byFigure.get(name)!.push({ folder, meta, src: `/figure-drafts/${name}/${folder}/figure.mjs`, id: `draft-${name}-${folder}` });
+}
+const drafts: Draft[] = [...byFigure].map(([name, versions]) => ({ name, versions, ...context(name) }));
+---
+<Base title="Figure drafts">
+  <div class="head row">
+    <div class="gut">local only</div>
+    <div>
+      <h1>Figure drafts</h1>
+      <p class="lede">Draft figures from <code>figure-drafts/</code>, drawn with the primer's pen engine in this site's colours.
+      Each version is shown in a frame like the post's. This page exists only under <code>npm run dev</code>.</p>
+    </div>
+  </div>
+
+  {drafts.length === 0 && <div class="row"><div></div><p>No drafts yet. See <code>figure-drafts/README.md</code>.</p></div>}
+
+  {drafts.map((d) => (
+    <section class="draft" data-figure={d.name} data-versions={JSON.stringify(d.versions.map((v) => ({ folder: v.folder, title: v.meta.title ?? v.folder, src: v.src })))}>
+      <div class="row">
+        <div class="gut">figure</div>
+        <div>
+          <h2><code>::figure[{d.name}]</code></h2>
+          {d.post && <p class="where">In <a href={`/writing/${d.post}/`}>{d.post}</a>, between:</p>}
+          {d.before && <p class="ctx">{d.before}</p>}
+          {d.before && <p class="ctx gap">[ figure ]</p>}
+          {d.after && <p class="ctx">{d.after}</p>}
+        </div>
+      </div>
+      <div class="row">
+        <div class="gut">view</div>
+        <div class="views">
+          <span class="seg"><button type="button" data-view="list">List</button><button type="button" data-view="grid">Grid</button><button type="button" data-view="pair">Compare two</button></span>
+          <span class="seg only-board"><button type="button" data-size="reading">Desktop</button><button type="button" data-size="phone">Phone</button></span>
+          <span class="only-pair pick">
+            <label>A <select data-pick="a">{d.versions.map((v) => <option value={v.folder}>{v.folder}</option>)}</select></label>
+            <label>B <select data-pick="b">{d.versions.map((v) => <option value={v.folder}>{v.folder}</option>)}</select></label>
+            <span class="seg"><button type="button" data-pairmode="side">Side by side</button><button type="button" data-pairmode="flip">Flip</button></span>
+          </span>
+        </div>
+      </div>
+      <div class="board"></div>
+      <div class="list">
+        {d.versions.map((v) => (
+          <div class="row version" data-version={v.id} data-folder={v.folder}>
+            <div class="gut">{v.folder}</div>
+            <div class="prose">
+              <h3>{v.meta.title ?? v.folder}</h3>
+              {v.meta.summary && <p>{v.meta.summary}</p>}
+              <p class="layout">
+                <button type="button" class="on" data-layout="reading">Desktop</button>
+                <button type="button" data-layout="phone">Phone</button>
+              </p>
+              <figure class="draft-figure"><div class="mount" id={v.id} data-src={v.src}></div></figure>
+              {v.meta.relationships?.length ? <><h4>Relationships shown</h4><ul>{v.meta.relationships.map((r) => <li set:html={r} />)}</ul></> : null}
+              {v.meta.tryThis?.length ? <><h4>Things to try</h4><ul>{v.meta.tryThis.map((t) => <li set:html={t} />)}</ul></> : null}
+              {v.meta.notes?.length ? <><h4>Design notes</h4>{v.meta.notes.map((n) => <p class="note" set:html={n} />)}</> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  ))}
+
+  <script is:inline type="module">
+    // Each draft exports mount(root, { phone }). Loaded by URL, so the dev
+    // server serves and reloads it; a production build never sees it.
+    //
+    // Every version of a figure is drawn from the same seed, so the pen's
+    // wobble is the same in each and only real differences show when comparing.
+    // The seed is the host's id at mount time; afterwards the ids inside the
+    // drawing get a suffix, so several copies can share the page.
+    let uid = 0;
+    function uniquify(root) {
+      const suffix = '--' + ++uid, map = new Map();
+      for (const el of root.querySelectorAll('[id]')) { map.set(el.id, el.id + suffix); el.id += suffix; }
+      if (!map.size) return;
+      for (const el of root.querySelectorAll('*')) for (const name of el.getAttributeNames()) {
+        const v = el.getAttribute(name);
+        let nv = v.replace(/url\(#([^)]+)\)/g, (m, id) => (map.has(id) ? `url(#${map.get(id)})` : m));
+        if (name === 'href' || name === 'xlink:href') nv = nv.replace(/^#(.+)$/, (m, id) => (map.has(id) ? '#' + map.get(id) : m));
+        if (name === 'aria-labelledby' || name === 'aria-describedby') nv = nv.split(/\s+/).map((id) => map.get(id) ?? id).join(' ');
+        if (nv !== v) el.setAttribute(name, nv);
+      }
+    }
+    async function draw(host, src, figure, phone) {
+      host.replaceChildren();
+      host.id = `fig-${figure}-${phone ? 'phone' : 'reading'}`;
+      try {
+        (await import(src)).mount(host, { phone });
+        uniquify(host);
+      } catch (error) {
+        const pre = document.createElement('pre');
+        pre.className = 'draft-error';
+        pre.textContent = String(error?.stack ?? error);
+        host.append(pre);
+        console.error(error);
+      }
+      host.removeAttribute('id');
+    }
+    /** Line up drawings by their row of words (drafts mark it as data-row-y on the svg). */
+    function alignRows(hosts) {
+      const rows = hosts.map((h) => { const svg = h.querySelector('svg'); return svg?.dataset.rowY ? [svg, +svg.dataset.rowY, svg.viewBox.baseVal.width] : null; });
+      if (rows.some((r) => !r)) return;
+      const lowest = Math.max(...rows.map(([, y]) => y));
+      rows.forEach(([, y, w], i) => { hosts[i].style.marginTop = `${((lowest - y) / w) * 100}%`; });
+    }
+
+    // ── List view: each version with its notes, and its own Desktop/Phone switch ──
+    function showListed(version, figure, phone) {
+      const old = version.querySelector('.mount');
+      const host = old.cloneNode(false); // a fresh element: no listeners left from the last mount
+      host.style.width = phone ? '350px' : '';
+      old.replaceWith(host);
+      draw(host, host.dataset.src, figure, phone);
+    }
+
+    // ── Grid and Compare two ──
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+    function cell(label, title) {
+      const c = el('div', 'cell');
+      const head = el('div', 'cell-head');
+      head.append(el('b', '', label), el('span', '', title));
+      const frame = el('figure', 'cell-figure');
+      const host = el('div', 'mount');
+      frame.append(host);
+      c.append(head, frame);
+      return { c, host, head };
+    }
+
+    for (const section of document.querySelectorAll('section.draft')) {
+      const figure = section.dataset.figure;
+      const versions = JSON.parse(section.dataset.versions);
+      const board = section.querySelector('.board'), list = section.querySelector('.list');
+      const key = 'figure-drafts:' + figure;
+      const saved = (() => { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } })();
+      const has = (f) => versions.some((v) => v.folder === f);
+      const state = {
+        view: saved.view ?? 'list', size: saved.size ?? 'reading', pairmode: saved.pairmode ?? 'side',
+        a: has(saved.a) ? saved.a : versions.at(-2)?.folder ?? versions[0]?.folder,
+        b: has(saved.b) ? saved.b : versions.at(-1)?.folder,
+        showing: 'a',
+      };
+      const save = () => localStorage.setItem(key, JSON.stringify({ view: state.view, size: state.size, pairmode: state.pairmode, a: state.a, b: state.b }));
+      const byFolder = (f) => versions.find((v) => v.folder === f);
+
+      let listDrawn = false;
+      async function render() {
+        save();
+        section.dataset.view = state.view;
+        section.dataset.pairmode = state.pairmode;
+        for (const b of section.querySelectorAll('[data-view]')) b.classList.toggle('on', b.dataset.view === state.view);
+        for (const b of section.querySelectorAll('[data-size]')) b.classList.toggle('on', b.dataset.size === state.size);
+        for (const b of section.querySelectorAll('[data-pairmode]')) b.classList.toggle('on', b.dataset.pairmode === state.pairmode);
+        section.querySelector('[data-pick="a"]').value = state.a;
+        section.querySelector('[data-pick="b"]').value = state.b;
+        if (state.view === 'list') {
+          board.replaceChildren();
+          if (!listDrawn) { listDrawn = true; for (const v of list.querySelectorAll('[data-version]')) showListed(v, figure, false); }
+          return;
+        }
+        const phone = state.size === 'phone';
+        board.dataset.size = state.size;
+        if (state.view === 'grid') {
+          board.className = 'board grid';
+          const cells = versions.map((v) => cell(v.folder, v.title));
+          board.replaceChildren(...cells.map((x) => x.c));
+          await Promise.all(cells.map((x, i) => draw(x.host, versions[i].src, figure, phone)));
+          return;
+        }
+        const A = byFolder(state.a), B = byFolder(state.b);
+        if (state.pairmode === 'side') {
+          board.className = 'board pair';
+          const ca = cell('A', `${A.folder} · ${A.title}`), cb = cell('B', `${B.folder} · ${B.title}`);
+          board.replaceChildren(ca.c, cb.c);
+          await Promise.all([draw(ca.host, A.src, figure, phone), draw(cb.host, B.src, figure, phone)]);
+          alignRows([ca.host, cb.host]);
+          return;
+        }
+        // Flip: both drawn in the same place; a click or the space bar swaps them.
+        board.className = 'board flip';
+        const c = cell('', '');
+        const ha = c.host, hb = el('div', 'mount');
+        c.c.querySelector('.cell-figure').append(hb);
+        const hint = el('p', 'flip-hint', 'Click the drawing, or press the space bar, to flip between A and B.');
+        board.replaceChildren(c.c, hint);
+        await Promise.all([draw(ha, A.src, figure, phone), draw(hb, B.src, figure, phone)]);
+        alignRows([ha, hb]);
+        const paint = () => {
+          const v = state.showing === 'a' ? A : B;
+          c.head.querySelector('b').textContent = state.showing.toUpperCase();
+          c.head.querySelector('span').textContent = `${v.folder} · ${v.title}`;
+          ha.hidden = state.showing !== 'a';
+          hb.hidden = state.showing !== 'b';
+        };
+        paint();
+        c.c.querySelector('.cell-figure').onclick = () => { state.showing = state.showing === 'a' ? 'b' : 'a'; paint(); };
+        board.flip = () => { state.showing = state.showing === 'a' ? 'b' : 'a'; paint(); };
+      }
+
+      section.addEventListener('click', (e) => {
+        const t = e.target.closest('button');
+        if (!t || !section.contains(t)) return;
+        if (t.dataset.view) { state.view = t.dataset.view; render(); }
+        if (t.dataset.size) { state.size = t.dataset.size; render(); }
+        if (t.dataset.pairmode) { state.pairmode = t.dataset.pairmode; state.showing = 'a'; render(); }
+        if (t.dataset.layout) {
+          const version = t.closest('[data-version]');
+          for (const b of version.querySelectorAll('[data-layout]')) b.classList.toggle('on', b === t);
+          showListed(version, figure, t.dataset.layout === 'phone');
+        }
+      });
+      for (const s of section.querySelectorAll('[data-pick]')) s.addEventListener('change', () => { state[s.dataset.pick] = s.value; state.showing = 'a'; render(); });
+      addEventListener('keydown', (e) => {
+        if (e.key !== ' ' || state.view !== 'pair' || state.pairmode !== 'flip' || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+        e.preventDefault();
+        board.flip?.();
+      });
+      render();
+    }
+  </script>
+</Base>
+
+<style>
+  .head { padding: 48px 0 10px; }
+  h1 { font-size: 30px; line-height: 1.22; margin: 0 0 10px; }
+  .lede { color: var(--c-soft); font-size: 16px; }
+  .draft { border-top: 1px solid var(--c-rule); margin-top: 34px; padding-top: 22px; }
+  h2 { font-size: 19px; margin: 0 0 10px; }
+  h2 code, .lede code { font-family: var(--mono); font-size: .86em; }
+  .where { font-family: var(--mono); font-size: 13px; color: var(--c-mute); margin: 0 0 8px; }
+  .ctx { color: var(--c-soft); font-size: 15.5px; line-height: 1.6; margin: 0 0 .6em; }
+  .ctx.gap { font-family: var(--mono); font-size: 12.5px; color: var(--c-mute); }
+  .version { margin-top: 36px; }
+  .version h3 { margin-top: 0; }
+  .version h4 { font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--c-mute); margin: 22px 0 6px; }
+  .version .note { font-size: 15px; color: var(--c-soft); }
+  .layout { display: flex; gap: 6px; margin: 0 0 6px; }
+  .layout button { border-radius: 2px; }
+  .layout button.on { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg); }
+  .draft-figure { margin-top: 8px; }
+  /* View switcher, and the full-width board for Grid and Compare two. */
+  .views { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 18px 0 4px; font: 12px/1 var(--mono); color: var(--c-mute); }
+  .seg { display: inline-flex; }
+  .seg button, .layout button { font: 500 12px/1 var(--mono); border: 1px solid var(--c-rule); background: var(--c-bg); color: var(--c-ink); padding: 6px 10px; cursor: pointer; }
+  .seg button + button { border-left: 0; }
+  .seg button:first-child { border-radius: 2px 0 0 2px; }
+  .seg button:last-child { border-radius: 0 2px 2px 0; }
+  .seg button.on { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg); }
+  .pick { display: inline-flex; gap: 10px; align-items: center; }
+  .pick select { font: 12px/1 var(--mono); padding: 4px 6px; border: 1px solid var(--c-rule); background: var(--c-bg); color: var(--c-ink); }
+  .draft:not([data-view="grid"]):not([data-view="pair"]) .only-board, .draft:not([data-view="pair"]) .only-pair { display: none; }
+  .draft[data-view="grid"] .list, .draft[data-view="pair"] .list { display: none; }
+  /* Comparing: leave out the post's paragraphs so the drawings start near the top. */
+  .draft[data-view="grid"] :is(.ctx, .where), .draft[data-view="pair"] :is(.ctx, .where) { display: none; }
+  .board:empty { display: none; }
+  .board { width: min(100vw - 48px, 1640px); position: relative; left: 50%; transform: translateX(-50%); margin: 16px 0 8px; display: grid; gap: 18px; align-items: start; }
+  .board.grid { grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
+  .board.grid[data-size="phone"] { grid-template-columns: repeat(auto-fill, 350px); justify-content: center; }
+  .board.pair { grid-template-columns: 1fr 1fr; }
+  .board.pair[data-size="phone"] { grid-template-columns: 350px 350px; justify-content: center; }
+  .board.flip { grid-template-columns: minmax(0, 760px); justify-content: center; }
+  .board.flip[data-size="phone"] { grid-template-columns: 350px; }
+  :global(.board .cell-head) { display: flex; gap: 8px; align-items: baseline; font: 12.5px/1.3 var(--mono); color: var(--c-soft); margin: 0 0 6px; }
+  :global(.board .cell-head b) { color: var(--c-accent); font-weight: 500; flex: none; white-space: nowrap; }
+  :global(.board .cell-figure) { margin: 0; display: grid; }
+  :global(.board .cell-figure > .mount) { grid-area: 1 / 1; }
+  :global(.board .cell-figure > .mount[hidden]) { display: block; visibility: hidden; }
+  :global(.board .cell-figure svg) { display: block; width: 100%; height: auto; background: var(--c-fig); border: 1px solid var(--c-rule); }
+  :global(.board.flip .cell-figure) { cursor: pointer; }
+  :global(.board .flip-hint) { font: 12px/1.4 var(--mono); color: var(--c-mute); text-align: center; margin: 4px 0 0; }
+  :global(.draft-error) { font: 12px/1.5 var(--mono); color: var(--c-str); white-space: pre-wrap; border: 1px dashed var(--c-str); padding: 12px; }
+  /* The interactive runtime's own rules (from the primer's shared/book.css). */
+  :global(.pen-widget) { position: relative; }
+  :global(.pen-widget svg) { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; }
+  :global(.pen-widget [data-hit]) { outline: none; }
+  /* Focus is shown only while the keyboard is in use (the runtime sets data-keyboard), never after a click. */
+  :global(.pen-widget[data-keyboard] [data-hit]:not([data-focus="pen"]):focus) { stroke: var(--c-accent); stroke-width: 1.2; stroke-dasharray: 2 3; }
+  :global(.visually-hidden) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>

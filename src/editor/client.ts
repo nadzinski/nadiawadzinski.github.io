@@ -3,16 +3,19 @@
 // its Markdown source. Saving writes the file; the dev server then reloads.
 
 import { TOPIC_NAMES } from '../lib/topics';
+import { enterLive, resumeLive } from './live';
 
 const HEADERS = { 'x-local-edit': '1' };
 
 const css = `
 .le-on [data-edit-src] { position: relative; }
 .le-on [data-edit-src]:hover { outline: 1px dashed var(--c-acclt); outline-offset: 8px; }
-.le-btn { position: absolute; top: -6px; right: -6px; z-index: 5; font: 500 11px/1 var(--mono); letter-spacing: .02em;
-  background: var(--c-accent); color: var(--c-bg); border: 0; border-radius: 2px; padding: 5px 8px; cursor: pointer; opacity: 0; transition: opacity .12s; }
-:root:not(.le-on) .le-btn { display: none; }
-.le-on [data-edit-src]:hover > .le-btn, .le-btn:focus-visible { opacity: 1; }
+.le-btns { position: absolute; top: -6px; right: -6px; z-index: 5; display: flex; gap: 4px; opacity: 0; transition: opacity .12s; }
+.le-btn { font: 500 11px/1 var(--mono); letter-spacing: .02em; text-decoration: none;
+  background: var(--c-accent); color: var(--c-bg); border: 0; border-radius: 2px; padding: 5px 8px; cursor: pointer; }
+a.le-btn:hover { color: var(--c-bg); }
+:root:not(.le-on) .le-btns { display: none; }
+.le-on [data-edit-src]:hover > .le-btns, .le-btns:focus-within { opacity: 1; }
 .le-panel { grid-column: 1 / -1; margin: 8px 0 16px; border: 1px solid var(--c-accent); background: var(--c-fig); }
 .le-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 7px 10px;
   border-bottom: 1px solid var(--c-rule); font: 12px/1.4 var(--mono); color: var(--c-mute); }
@@ -72,10 +75,18 @@ async function openEditor(block: HTMLElement) {
     ta,
   );
 
-  const hidden = [...block.children].filter((c) => !c.classList.contains('le-btn')) as HTMLElement[];
+  const hidden = [...block.children].filter((c) => !c.classList.contains('le-btns')) as HTMLElement[];
   hidden.forEach((c) => (c.style.display = 'none'));
   block.append(panel);
-  const fit = () => { ta.style.height = 'auto'; ta.style.height = `${Math.max(160, ta.scrollHeight + 4)}px`; };
+  // Grow the textarea to fit its text. It has to shrink to be measured; hold the
+  // panel's height meanwhile, or the page gets shorter for a moment, the browser
+  // pulls it up to the top, and then scrolls back down to the cursor.
+  const fit = () => {
+    panel.style.minHeight = `${panel.offsetHeight}px`;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(160, ta.scrollHeight + 4)}px`;
+    panel.style.minHeight = '';
+  };
   fit();
   ta.addEventListener('input', () => { fit(); status.textContent = ta.value === original ? '' : 'unsaved'; });
   ta.focus();
@@ -279,7 +290,17 @@ if (!inPhoneFrame) {
   for (const block of document.querySelectorAll<HTMLElement>('[data-edit-src]')) {
     const b = el('button', { className: 'le-btn', textContent: 'Edit', type: 'button', title: block.dataset.editSrc });
     b.addEventListener('click', (e) => { e.preventDefault(); openEditor(block); });
-    block.prepend(b);
+    // Markdown beside the live page, so figures stay in view (src/editor/write-page.mjs).
+    const side = el('a', { className: 'le-btn', textContent: 'Side by side', title: 'Edit the Markdown beside the live page',
+      href: `/__write?path=${encodeURIComponent(block.dataset.editSrc!)}&url=${encodeURIComponent(location.pathname)}` });
+    const buttons = el('div', { className: 'le-btns' }, side, b);
+    // Posts only: type straight into the page (src/editor/live.ts).
+    if (block.tagName === 'ARTICLE' && block.querySelector('.prose')) {
+      const live = el('button', { className: 'le-btn', textContent: 'Live edit', type: 'button', title: 'Experimental: edit the post as it looks' });
+      live.addEventListener('click', (e) => { e.preventDefault(); if (!block.dataset.leOpen) enterLive(block); });
+      buttons.prepend(live);
+    }
+    block.prepend(buttons);
   }
   toggleBtn = el('button', { className: 'le-b', type: 'button' });
   toggleBtn.addEventListener('click', () => setEnabled(!enabled));
@@ -307,4 +328,5 @@ if (!inPhoneFrame) {
   drawGuides();
   renderPhone();
   setEnabled(enabled);
+  resumeLive();
 }

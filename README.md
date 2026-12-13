@@ -36,13 +36,35 @@ Extras:
   switch to the dark palette automatically.
 - **Images:** put them next to the post and use `![alt](./diagram.png)`; they're optimised at build time.
 - **Interactive pieces:** name the file `.mdx` and import components.
+- **Pen drawings:** `::figure[latency-chart]` on its own line inserts
+  `src/figures/<post>/latency-chart-reading.svg` (and `-phone.svg` on narrow screens).
+  Text after it on the same line becomes the caption. Until the SVG exists, drafts show a
+  "Not drawn yet" box; a published post with a missing drawing fails the build.
+- **Margin notes and footnotes** use the Inference Engineering Primer's syntax:
+  `text.[^margin: An aside.]` puts the note to the right of its paragraph (below it when
+  the window is narrower than 1220px);
+  `[^margin: …]` on its own line attaches to the paragraph above. `[^footnote: …]` is
+  numbered and listed at the end, as are ordinary `[^name]` footnotes. In the editors,
+  ⌘⇧F adds a footnote at the cursor.
+
+### Drawings from the primer
+
+The pen drawings come from the book's drawing engine in the sibling repository
+`../inference-eng-primer`. `npm run figures` redraws them in this site's colours
+(so they follow dark mode) and writes the SVGs to `src/figures/`. The list of
+figures for each post is in `scripts/figures.mjs`. The SVGs are committed, so the site
+builds without the primer; rerun the command after changing a drawing there.
 
 ## Editing in the browser (local only)
 
 Run `npm run dev` and open http://localhost:4321. Hover any prose block (the tagline, About,
 project blurbs, a standalone page, or a whole post) and click **Edit** to change
 its Markdown in place. **Save** (⌘S) writes the file and the page reloads.
-**Esc** cancels. **New post** in the bottom-right corner creates a draft in
+**Esc** cancels. **Side by side** opens the Markdown next to the live page
+(at `/__write`), so the figures stay in view while you write: ⌘S saves and the
+preview updates in place, the preview follows the cursor, and double-clicking a
+paragraph in the preview finds it in the source. **Live edit** (posts only,
+experimental) lets you type straight into the page as it looks; see below. **New post** in the bottom-right corner creates a draft in
 `src/content/writing/`, and **Drafts** lists them. Homepage prose lives in `src/content/home/*.md`; project cards in `src/content/projects/*.md`
 (title, link, screenshot and order at the top; the blurb below).
 
@@ -52,6 +74,30 @@ visible blog, locally or live. Draft pages still render under `npm run dev` so y
 can edit them. For design review, **Drafts in listings: shown** in the edit panel lists
 the drafts on the local homepage as if they were published (local only; it never
 affects the real build).
+
+### Live edit (experimental)
+
+The post's body becomes editable in place: paragraphs, headings, simple lists and
+quotes, plus the title, figure captions and margin notes written on their own
+line. ⌘B, ⌘I, ⌘K (link) and ⌘E (code) format the selection, Enter starts a new
+paragraph, and pasting brings in plain text. Footnotes: **Footnote** (or ⌘⇧F) adds
+one at the cursor and takes you to it at the bottom of the post; Enter takes you
+back. Click a footnote's number to edit its text, which you can also do directly
+in the list at the bottom. Text goes into the Markdown as
+typed, so `*stars*` and `[links](…)` typed by hand work too once saved.
+Blocks that can't be turned back into Markdown without losing something (figures,
+code, a paragraph with a note inside it) get a dashed outline; clicking one opens
+its Markdown. ⌘S rewrites only the blocks you changed, leaving every other line
+of the file exactly as it was. The page reloads, and live edit carries on with
+the cursor where it was. **Done** leaves live edit. The code is in
+`src/editor/live.ts`; `src/editor/blocks.ts` matches the page's blocks to the file.
+
+### Figure drafts
+
+http://localhost:4321/figure-drafts/ shows draft figures from `figure-drafts/`,
+each version in a frame like the post's, beside the paragraphs it will sit
+between. Drafts are drawn with the primer's pen engine and interactive runtime;
+see `figure-drafts/README.md`.
 
 This only exists under `npm run dev` (see `src/editor/`). Production builds
 contain no editor code and no save endpoint.
@@ -106,6 +152,7 @@ npm install
 npm run dev              # live preview with drafts at http://localhost:4321
 npm run build            # type-check + production build into dist/ (no drafts)
 npm run preview:drafts   # production build including drafts, then serve it
+npm run figures          # redraw the primer's pen figures into src/figures/
 ```
 
 ## annotated-llm

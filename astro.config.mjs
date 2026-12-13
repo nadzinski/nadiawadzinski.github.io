@@ -1,8 +1,19 @@
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import editMode from './src/editor/integration.mjs';
+import { satteri } from '@astrojs/markdown-satteri';
+import { postExtras } from './src/lib/markdown-post.mjs';
 import { cp, access } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// Draft figures (figure-drafts/, reviewed at /figure-drafts/ under `npm run dev`)
+// draw with the Inference Engineering Primer's pen engine and interactive
+// runtime, imported straight from the sibling repository as ~primer/...
+const PRIMER = fileURLToPath(new URL('../inference-eng-primer/', import.meta.url));
+const primerVite = existsSync(PRIMER)
+  ? { resolve: { alias: { '~primer': PRIMER.replace(/\/$/, '') } }, server: { fs: { allow: [fileURLToPath(new URL('./', import.meta.url)), PRIMER] } } }
+  : {};
 
 /**
  * annotated-llm/ lives at the repo root and is written by the annotated-llm
@@ -57,8 +68,12 @@ const listingCaptions = {
 export default defineConfig({
   site: 'https://nadiawadzinski.com',
   devToolbar: { enabled: false },
+  vite: primerVite,
   integrations: [mdx(), annotatedLlmPassthrough(), editMode()],
   markdown: {
+    // Sätteri (Astro's default processor) plus the post syntax: ::figure[name],
+    // [^margin: …] and [^footnote: …]. See src/lib/markdown-post.mjs.
+    processor: satteri({ mdastPlugins: [postExtras] }),
     shikiConfig: {
       theme: 'css-variables',
       transformers: [listingCaptions],

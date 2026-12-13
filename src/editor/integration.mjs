@@ -5,6 +5,7 @@ import { readFile, writeFile, access, readdir, mkdir } from 'node:fs/promises';
 import { resolve, sep, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cropTool } from './crop.mjs';
+import { writePage, pageFor } from './write-page.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CONTENT = resolve(ROOT, 'src/content');
@@ -119,7 +120,17 @@ export default function editMode() {
           }
         });
         server.middlewares.use('/__crop', (req, res) => crop.page(res));
-        logger.info('edit mode on: hover a block and click Edit; photo crop tool at /__crop');
+        // Side-by-side writing view. Served from here, not as an Astro page, so
+        // saving (which reloads dev-server pages) leaves the editor alone.
+        server.middlewares.use('/__write', (req, res) => {
+          const url = new URL(req.url ?? '/', 'http://localhost');
+          const path = url.searchParams.get('path') ?? '';
+          if (!safePath(path)) return send(res, 400, 'path must be a .md/.mdx file under src/content');
+          const page = url.searchParams.get('url') ?? '';
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(writePage({ path, url: /^\/(?!\/)/.test(page) ? page : pageFor(path) }));
+        });
+        logger.info('edit mode on: hover a block and click Edit or Side by side; photo crop tool at /__crop');
       },
     },
   };

@@ -3,6 +3,7 @@ import { render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import Editable from '../../components/Editable.astro';
 import SiteBar from '../../components/SiteBar.astro';
+import PostBody from '../../components/PostBody.astro';
 import '../../styles/prose.css';
 import { getPostPages, postUrl, isoDate, readingMinutes, type Post } from '../../lib/posts';
 
@@ -18,7 +19,8 @@ export async function getStaticPaths() {
 interface Props { post: Post; newer?: Post; older?: Post }
 const { post, newer, older } = Astro.props;
 const { Content, headings } = await render(post);
-const sections = headings.filter((h) => h.depth === 2);
+// Leave out the heading of the generated footnote list.
+const sections = headings.filter((h) => h.depth === 2 && h.slug !== 'footnote-label');
 const minutes = readingMinutes(post.body);
 ---
 <Base title={post.data.title} description={post.data.description}>
@@ -50,7 +52,7 @@ const minutes = readingMinutes(post.body);
 
     <div class="body row">
       <div></div>
-      <div class="prose post"><Content /></div>
+      <div class="prose post"><PostBody post={post.id} draft={post.data.draft}><Content /></PostBody></div>
     </div>
 
     {(older || newer) && (

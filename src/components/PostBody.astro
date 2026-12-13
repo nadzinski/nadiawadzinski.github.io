@@ -1,0 +1,9 @@
+---
+// Renders a post's Markdown (the default slot) and inserts its figures.
+import { insertFigures } from '../lib/figures';
+
+interface Props { post: string; draft: boolean }
+const { post, draft } = Astro.props;
+const html = await insertFigures(await Astro.slots.render('default'), post, draft);
+---
+<Fragment set:html={html} />
