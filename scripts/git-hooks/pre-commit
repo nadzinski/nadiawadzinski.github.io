@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Refuse to commit draft content to this public repository. See "Drafts" in README.md.
+exec "$(git rev-parse --show-toplevel)/scripts/drafts.sh" check-staged

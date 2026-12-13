@@ -49,7 +49,7 @@ export default function editMode() {
       },
       'astro:server:setup': async ({ server, logger }) => {
         const crop = cropTool(ROOT, logger);
-        // "Sample posts" switch: list drafts on the homepage for design review.
+        // "Drafts in listings" switch: list drafts on the homepage for design review.
         try { globalThis.__leShowDrafts = JSON.parse(await readFile(STATE, 'utf8')).showDrafts === true; } catch { globalThis.__leShowDrafts = false; }
         server.middlewares.use('/__edit', async (req, res) => {
           try {
@@ -81,7 +81,7 @@ export default function editMode() {
               globalThis.__leShowDrafts = on === true;
               await mkdir(resolve(ROOT, '.astro'), { recursive: true });
               await writeFile(STATE, JSON.stringify({ showDrafts: globalThis.__leShowDrafts }), 'utf8');
-              logger.info(`sample posts ${globalThis.__leShowDrafts ? 'shown' : 'hidden'} on the homepage`);
+              logger.info(`drafts ${globalThis.__leShowDrafts ? 'shown' : 'hidden'} in the homepage listings`);
               return send(res, 200, { showDrafts: globalThis.__leShowDrafts });
             }
 

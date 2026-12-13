@@ -289,7 +289,7 @@ if (!inPhoneFrame) {
   draftsBtn.addEventListener('click', draftsList);
   const samplesBtn = el('button', { className: 'le-b', type: 'button', title: 'List draft posts on the homepage, as if published (local only)' });
   let showDrafts = false;
-  const paintSamples = () => { samplesBtn.textContent = showDrafts ? 'Sample posts: shown' : 'Sample posts: hidden'; samplesBtn.classList.toggle('primary', showDrafts); };
+  const paintSamples = () => { samplesBtn.textContent = showDrafts ? 'Drafts in listings: shown' : 'Drafts in listings: hidden'; samplesBtn.classList.toggle('primary', showDrafts); };
   samplesBtn.addEventListener('click', async () => {
     samplesBtn.disabled = true;
     const r = await fetch('/__edit/show-drafts', { method: 'POST', headers: { ...HEADERS, 'content-type': 'application/json' }, body: JSON.stringify({ on: !showDrafts }) });
