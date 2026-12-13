@@ -41,6 +41,16 @@ const css = `
 .le-live .footnotes li:focus-within { outline: 1px solid var(--c-acclt); outline-offset: 5px; border-radius: 1px; }
 .le-live .footnotes p[contenteditable="true"]:empty::before { content: "Footnote text"; color: var(--c-mute); }
 .le-live [data-footnote-ref], .le-live [data-footnote-backref] { cursor: pointer; }
+.le-live .margin-notes p[contenteditable="true"]:empty::before { content: "Margin note"; color: var(--c-mute); }
+.le-live .margin-notes p[contenteditable="true"]:focus { outline: 1px solid var(--c-acclt); outline-offset: 4px; border-radius: 1px; }
+.le-note-add { position: absolute; z-index: 45; font: 500 11px/1 var(--mono); letter-spacing: .02em; color: var(--c-accent); background: var(--c-bg);
+  border: 1px dashed var(--c-acclt); border-radius: 2px; padding: 4px 7px; cursor: pointer; }
+.le-note-add:hover { border: 1px solid var(--c-accent); }
+.le-note-tools { position: absolute; z-index: 46; display: flex; gap: 2px; padding: 2px; background: var(--c-bg); border: 1px solid var(--c-acclt);
+  border-radius: 3px; box-shadow: 0 1px 6px rgb(0 0 0 / .08); }
+.le-note-tools button { font: 500 12px/1 var(--mono); color: var(--c-accent); background: none; border: 0; border-radius: 2px; padding: 3px 7px; cursor: pointer; }
+.le-note-tools button:hover:not(:disabled) { background: var(--c-acclt); }
+.le-note-tools button:disabled { color: var(--c-rule); cursor: default; }
 .le-live-chip { position: absolute; z-index: 45; font: 500 11px/1 var(--mono); letter-spacing: .02em; background: var(--c-accent); color: var(--c-bg);
   border: 0; border-radius: 2px; padding: 5px 8px; cursor: pointer; }
 .le-live-chip:disabled { background: var(--c-mute); cursor: help; }
@@ -185,6 +195,38 @@ function placeCaret(target: HTMLElement, offset: number) {
   getSelection()?.collapse(target, target.childNodes.length);
 }
 
+// ── Keeping the source's own typography ───────────────────────────────────
+// The page shows typographic quotes, ellipses and dashes where the Markdown
+// may have straight ones (the renderer converts them), so a block rebuilt
+// from the page would quietly change ' to ’ all through it. keepTypography()
+// compares the rebuilt Markdown with the original with those treated as the
+// same, and keeps the original's characters outside the span that changed.
+const TYPO: [RegExp, string][] = [[/[‘’]/g, "'"], [/[“”]/g, '"'], [/…/g, '...'], [/—/g, '---'], [/–/g, '--']];
+/** A string with typography made plain, and for each plain character the index it came from. */
+function plain(s: string) {
+  let out = '';
+  const from: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    let rep = s[i];
+    for (const [re, r] of TYPO) if (re.test(s[i])) { rep = r; re.lastIndex = 0; break; }
+    for (const c of rep) { out += c; from.push(i); }
+  }
+  from.push(s.length);
+  return { out, from };
+}
+export function keepTypography(original: string, rebuilt: string) {
+  if (original === rebuilt) return rebuilt;
+  const a = plain(original), b = plain(rebuilt);
+  let pre = 0;
+  while (pre < a.out.length && pre < b.out.length && a.out[pre] === b.out[pre]) pre++;
+  let suf = 0;
+  while (suf < a.out.length - pre && suf < b.out.length - pre && a.out[a.out.length - 1 - suf] === b.out[b.out.length - 1 - suf]) suf++;
+  // Back to whole characters of each string (an ellipsis is one character but three plain ones).
+  const aStart = a.from[pre], bStart = b.from[pre];
+  const aEnd = a.from[a.out.length - suf], bEnd = b.from[b.out.length - suf];
+  return original.slice(0, aStart) + rebuilt.slice(bStart, bEnd) + original.slice(aEnd);
+}
+
 // ── Live edit ─────────────────────────────────────────────────────────────
 let active = false;
 
@@ -272,21 +314,25 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   // What each source block looked like on the page, to tell later which changed:
   // its elements, plus the text of its footnotes. Footnote numbers are left
   // out, since adding a footnote renumbers the ones after it.
-  const own = (u: HTMLElement) => u.outerHTML.replace(/(<a [^>]*data-footnote-ref[^>]*>)[^<]*(<\/a>)/g, '$1$2');
-  const withNotes = (u: HTMLElement) => own(u) + [...u.querySelectorAll('a[data-footnote-ref]')].map((a) => noteFor(a)?.outerHTML ?? '').join('');
+  // An empty style attribute is left out too: setting a style and removing it
+  // again leaves one behind (browser tools and extensions do this), and it
+  // would make an untouched block look edited.
+  const html = (e: Element) => e.outerHTML.replace(/ style=""/g, '');
+  const own = (u: HTMLElement) => html(u).replace(/(<a [^>]*data-footnote-ref[^>]*>)[^<]*(<\/a>)/g, '$1$2');
+  const withNotes = (u: HTMLElement) => own(u) + [...u.querySelectorAll('a[data-footnote-ref]')].map((a) => { const li = noteFor(a); return li ? html(li) : ''; }).join('');
   const before = new WeakMap<HTMLElement, string>();
   const groupHtml = (k: number, list: HTMLElement[]) => list.filter((u) => u.dataset.leSrc === String(k)).map(withNotes).join('');
   const snapshot = new Map<number, string>();
   for (const k of new Set(idx.filter((k) => k >= 0))) snapshot.set(k, groupHtml(k, units));
   for (const u of units) before.set(u, own(u));
   const noteBefore = new WeakMap<Element, string>();
-  for (const li of prose.querySelectorAll('.footnotes li')) noteBefore.set(li, li.outerHTML);
+  for (const li of prose.querySelectorAll('.footnotes li')) noteBefore.set(li, html(li));
 
   /** A footnote marker as Markdown: as written, unless its note was edited or is new. */
   const footnoteMarkdown: SupFn = (marker) => {
     const known = markerSource.get(marker);
     const li = noteFor(marker);
-    if (known && (!known.inline || !li || noteBefore.get(li) === li.outerHTML)) return known.source;
+    if (known && (!known.inline || !li || noteBefore.get(li) === html(li))) return known.source;
     const text = li?.querySelector('p');
     return text && line(text) ? `[^footnote: ${line(text)}]` : '';
   };
@@ -320,9 +366,10 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   const tag = el('span', { textContent: 'experimental' });
   const keys = el('span', { textContent: '⌘B bold · ⌘I italic · ⌘K link · ⌘E code' });
   const noteBtn = el('button', { className: 'le-b', type: 'button', textContent: 'Footnote', title: 'Add a footnote at the cursor (⌘⇧F)' });
+  const marginBtn = el('button', { className: 'le-b', type: 'button', textContent: 'Margin note', title: 'Add a margin note beside the paragraph or figure with the cursor (⌘⇧M)' });
   const bar = el('div', { className: 'le-live-bar le-x',
-    title: '⌘B bold · ⌘I italic · ⌘K link · ⌘E code · ⌘⇧F footnote. Text goes into the Markdown as typed, so *stars* and [links](…) work too. Blocks with a dashed outline open as Markdown.' },
-    el('b', { textContent: 'Live edit' }), tag, status, keys, noteBtn, saveBtn, doneBtn);
+    title: '⌘B bold · ⌘I italic · ⌘K link · ⌘E code · ⌘⇧F footnote · ⌘⇧M margin note. Text goes into the Markdown as typed, so *stars* and [links](…) work too. Blocks with a dashed outline open as Markdown. Hover a paragraph or figure for “+ note”, and a margin note for ↑ ↓ ×.' },
+    el('b', { textContent: 'Live edit' }), tag, status, keys, noteBtn, marginBtn, saveBtn, doneBtn);
   document.body.append(bar);
   // Bottom left, stopping short of the editor's dock in the bottom-right
   // corner. When it's short of room it drops the label, then the key hints.
@@ -370,7 +417,8 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     fit();
     ta.focus();
   }
-  const anyChanges = () => overrides.size > 0 || (title?.textContent ?? '') !== titleText
+  let notesChanged = false; // a margin note added, moved or deleted (see below)
+  const anyChanges = () => notesChanged || overrides.size > 0 || (title?.textContent ?? '') !== titleText
     || [...snapshot].some(([k, html]) => groupHtml(k, walkUnits(prose)) !== html);
 
   // A chip on blocks that aren't edited as they look.
@@ -396,6 +444,171 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   chip.addEventListener('mouseenter', () => clearTimeout(hideTimer));
   chip.addEventListener('mouseleave', () => { hideTimer = window.setTimeout(() => chip.remove(), 200); });
   chip.addEventListener('click', () => { if (chipFor?.dataset.leSrc) openMarkdown(Number(chipFor.dataset.leSrc)); chip.remove(); });
+
+  // ── Margin notes: add one beside a paragraph or figure, move it, delete it ──
+  // A note on its own line in the Markdown, `[^margin: …]`, sits beside the
+  // block before it. Adding a note puts a new line after its block; moving one
+  // takes its line out and puts it after the block it now sits beside;
+  // deleting one takes its line out. save() does all three from the page: a
+  // note without a source block of its own (data-le-src) is new Markdown in
+  // the group of the block before it, and a note block with nothing left in
+  // its group is deleted.
+  const isHost = (u: HTMLElement) => u.dataset.leSrc !== undefined && (u.tagName === 'P' || u.tagName === 'FIGURE')
+    && !u.closest('.margin-notes, .footnotes') && u.style.display !== 'none';
+  const hostOf = (note: HTMLElement) => (note.closest('.noted')?.firstElementChild as HTMLElement | null) ?? null;
+  // Only notes on a line of their own can move; a note written inside a paragraph is edited in that paragraph's Markdown.
+  const movable = (note: HTMLElement) => note.dataset.leSrc === undefined || blocks[Number(note.dataset.leSrc)]?.kind === 'margin';
+  /** The block's aside, made (with its div.noted wrapper) if it has none yet. */
+  function asideFor(host: HTMLElement, make = true): HTMLElement | null {
+    const wrap = host.parentElement;
+    if (wrap?.classList.contains('noted') && wrap.firstElementChild === host) return wrap.querySelector<HTMLElement>(':scope > .margin-notes');
+    if (!make) return null;
+    const w = el('div', { className: 'noted' }), aside = el('aside', { className: 'margin-notes', contentEditable: 'false' });
+    host.replaceWith(w);
+    w.append(host, aside);
+    return aside;
+  }
+  /** An aside left with no notes goes, and its block comes out of the wrapper. */
+  function tidy(aside: HTMLElement | null) {
+    if (!aside || aside.querySelector('p')) return;
+    const w = aside.parentElement;
+    if (w?.classList.contains('noted') && w.firstElementChild) w.replaceWith(w.firstElementChild);
+  }
+  /** The host block before (-1) or after (1) a note's own host, in page order. */
+  function neighbour(note: HTMLElement, step: -1 | 1): HTMLElement | null {
+    const all = walkUnits(prose), at = all.indexOf(hostOf(note) ?? note);
+    if (at < 0) return null;
+    for (let i = at + step; i >= 0 && i < all.length; i += step) if (isHost(all[i])) return all[i];
+    return null;
+  }
+  /** A note leaving its line in the Markdown: from now on it's saved afresh, after the block it sits beside. */
+  function release(note: HTMLElement) {
+    if (note.dataset.leSrc !== undefined) {
+      // One that can't be rebuilt from the page keeps its Markdown as written.
+      if (note.dataset.leKind === 'markdown') note.dataset.leMd = original(Number(note.dataset.leSrc));
+      delete note.dataset.leSrc;
+    }
+    before.delete(note);
+  }
+
+  const tools = el('div', { className: 'le-note-tools le-x', contentEditable: 'false' });
+  const upBtn = el('button', { type: 'button', textContent: '↑', title: 'Move beside the paragraph or figure above' });
+  const downBtn = el('button', { type: 'button', textContent: '↓', title: 'Move beside the paragraph or figure below' });
+  const delBtn = el('button', { type: 'button', textContent: '×', title: 'Delete this margin note' });
+  tools.append(upBtn, downBtn, delBtn);
+  let toolsFor: HTMLElement | null = null;
+  let toolsTimer = 0;
+  function showTools(note: HTMLElement) {
+    clearTimeout(toolsTimer);
+    if (!movable(note)) { hideTools(); return; }
+    toolsFor = note;
+    upBtn.disabled = !neighbour(note, -1);
+    downBtn.disabled = !neighbour(note, 1);
+    document.body.append(tools);
+    // Above the note in the margin; beside it when notes sit under their
+    // paragraph and there's room to the right of the column, else above it.
+    const r = note.getBoundingClientRect(), inMargin = getComputedStyle(note.parentElement!).position === 'absolute';
+    const beside = !inMargin && r.right + 10 + tools.offsetWidth < innerWidth - 8;
+    tools.style.top = `${(beside ? r.top : r.top - tools.offsetHeight - 6) + scrollY}px`;
+    tools.style.left = `${(beside ? r.right + 10 : r.right - tools.offsetWidth + 4) + scrollX}px`;
+  }
+  function hideTools() { tools.remove(); toolsFor = null; }
+  const hideToolsSoon = () => { toolsTimer = window.setTimeout(() => { if (toolsFor && document.activeElement === toolsFor) return; hideTools(); }, 500); };
+
+  const focusEnd = (note: HTMLElement) => { note.focus({ preventScroll: true }); placeCaret(note, (note.textContent ?? '').length); };
+  function newNote(host: HTMLElement) {
+    const aside = asideFor(host)!;
+    const p = el('p', { contentEditable: 'true' });
+    p.dataset.leKind = 'note';
+    aside.append(p);
+    notesChanged = true;
+    touch();
+    hideAdd();
+    focusEnd(p);
+    showTools(p);
+  }
+  function moveNote(note: HTMLElement, step: -1 | 1) {
+    const to = neighbour(note, step);
+    if (!to) return;
+    const from = note.parentElement as HTMLElement;
+    hideAdd(); // the page moves under it
+    release(note);
+    const aside = asideFor(to)!;
+    // Moving down, it goes first among the notes already there (nearest where it came from); moving up, last.
+    if (step > 0) aside.prepend(note); else aside.append(note);
+    tidy(from);
+    notesChanged = true;
+    touch();
+    focusEnd(note);
+    note.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    setTimeout(() => showTools(note), 260);
+  }
+  function deleteNote(note: HTMLElement) {
+    if ((note.textContent ?? '').trim() && !confirm('Delete this margin note?')) return;
+    const from = note.parentElement as HTMLElement;
+    hideAdd();
+    note.remove();
+    tidy(from);
+    hideTools();
+    notesChanged = true;
+    touch();
+  }
+  for (const [b, act] of [[upBtn, (n: HTMLElement) => moveNote(n, -1)], [downBtn, (n: HTMLElement) => moveNote(n, 1)], [delBtn, deleteNote]] as const) {
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the note
+    b.addEventListener('click', () => { if (toolsFor) act(toolsFor); });
+  }
+  tools.addEventListener('mouseenter', () => clearTimeout(toolsTimer));
+  tools.addEventListener('mouseleave', hideToolsSoon);
+  prose.addEventListener('focusin', (e) => {
+    const note = e.target instanceof Element ? e.target.closest<HTMLElement>('.margin-notes p') : null;
+    if (note) showTools(note); else if (toolsFor) hideTools();
+  });
+
+  // “+ note” beside the paragraph or figure under the pointer: in the margin
+  // where notes sit on a wide screen, below the block where they sit under it.
+  const addBtn = el('button', { className: 'le-note-add le-x', type: 'button', textContent: '+ note', title: 'Add a margin note beside this' });
+  let addFor: HTMLElement | null = null;
+  let addTimer = 0;
+  function showAdd(host: HTMLElement) {
+    clearTimeout(addTimer);
+    addFor = host;
+    document.body.append(addBtn);
+    const hr = host.getBoundingClientRect(), aside = asideFor(host, false), ar = aside?.getBoundingClientRect();
+    const wide = !!aside ? getComputedStyle(aside).position === 'absolute' : innerWidth >= 1220;
+    // Under its paragraph a note runs the column's width: put the button beside the column if there's room.
+    const roomRight = hr.right + 10 + addBtn.offsetWidth < innerWidth - 8;
+    const top = wide ? (ar && ar.height ? ar.bottom + 8 : hr.top + 3)
+      : roomRight ? (ar && ar.height ? ar.bottom - addBtn.offsetHeight : hr.top + 3) : (ar && ar.height ? ar.bottom : hr.bottom) + 2;
+    const left = wide ? hr.right + 32 : roomRight ? hr.right + 10 : hr.right - addBtn.offsetWidth;
+    Object.assign(addBtn.style, { top: `${top + scrollY}px`, left: `${left + scrollX}px` });
+  }
+  function hideAdd() { addBtn.remove(); addFor = null; }
+  prose.addEventListener('mouseover', (e) => {
+    if (!(e.target instanceof Element)) return;
+    const note = e.target.closest<HTMLElement>('.margin-notes p');
+    if (note && prose.contains(note)) showTools(note);
+    const block = e.target.closest<HTMLElement>('p, figure');
+    const host = note ? hostOf(note) : block && isHost(block) ? block : null;
+    if (host && isHost(host)) showAdd(host);
+  });
+  prose.addEventListener('mouseout', () => { addTimer = window.setTimeout(hideAdd, 600); hideToolsSoon(); });
+  addBtn.addEventListener('mouseenter', () => clearTimeout(addTimer));
+  addBtn.addEventListener('mouseleave', () => { addTimer = window.setTimeout(hideAdd, 300); });
+  addBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  addBtn.addEventListener('click', () => { if (addFor) newNote(addFor); });
+
+  /** ⌘⇧M and the bar's button: a note beside the paragraph or figure with the cursor. */
+  function addMarginNote() {
+    const sel = getSelection();
+    const at = sel?.anchorNode ? (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+    const note = at?.closest<HTMLElement>('.margin-notes p');
+    const block = at?.closest<HTMLElement>('p, figure');
+    const host = note ? hostOf(note) : block && prose.contains(block) && isHost(block) ? block : null;
+    if (!host || !isHost(host)) { setStatus('put the cursor in a paragraph first, or hover one for “+ note”'); return; }
+    newNote(host);
+  }
+  marginBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  marginBtn.addEventListener('click', addMarginNote);
 
   // ── Footnotes: adding, numbering, moving between marker and note ──
   // Numbers follow the order of first mention, as the page will after saving.
@@ -495,6 +708,11 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       return;
     }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); addFootnote(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); addMarginNote(); return; }
+    if (e.key === 'Backspace' && e.target instanceof Element) {
+      const note = e.target.closest<HTMLElement>('.margin-notes p');
+      if (note && !(note.textContent ?? '').length && movable(note)) { e.preventDefault(); deleteNote(note); return; }
+    }
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       const sel = getSelection();
@@ -549,7 +767,12 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const edits: { start: number; end: number; text: string }[] = [];
     for (const [k, html] of snapshot) {
       let text = overrides.get(k);
-      if (text === undefined) {
+      if (text !== undefined) {
+        // A block opened as Markdown is saved as typed there, followed by any note now beside it.
+        const added = (groups.get(k) ?? []).filter((u) => u.dataset.leSrc === undefined && u.closest('.margin-notes'))
+          .map((u) => u.dataset.leMd ?? toMarkdown(u, 'note', footnoteMarkdown)).filter(Boolean);
+        if (added.length) text = [text, ...added].join('\n\n');
+      } else {
         const members = groups.get(k) ?? [];
         if (members.map(withNotes).join('') === html) continue;
         // The block's own element keeps its Markdown unless it was edited (or
@@ -557,6 +780,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
         const parts: string[] = [];
         let keptOriginal = false;
         for (const u of members) {
+          if (u.dataset.leMd !== undefined) { parts.push(u.dataset.leMd); continue; }
           const was = before.get(u);
           const kind = (u.dataset.leKind ?? 'text') as Kind;
           if (was !== undefined && (kind === 'markdown' || was === own(u))) {
@@ -566,6 +790,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
         }
         text = parts.filter(Boolean).join('\n\n');
       }
+      if (text && overrides.get(k) === undefined) text = keepTypography(original(k), text);
       if (text !== original(k)) edits.push({ start: blocks[k].start, end: blocks[k].end, text });
     }
 
