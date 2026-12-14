@@ -3,6 +3,8 @@
 // Both sides are reduced to letters and digits, which survives Markdown syntax,
 // smart quotes and dashes, and is good enough to match paragraphs.
 
+import { withMathText } from '../lib/math.mjs';
+
 export type BlockKind = 'text' | 'heading' | 'list' | 'figure' | 'margin' | 'footnote' | 'code';
 export interface SourceBlock {
   /** First character of the block. */
@@ -52,7 +54,7 @@ export function withoutNotes(md: string) {
 
 /** Roughly the text a block renders to. */
 function plain(md: string) {
-  return withoutNotes(md) // notes leave the paragraph
+  return withMathText(withoutNotes(md)) // notes leave the paragraph; formulas become the text they show
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links and images: keep the text
     .replace(/<[^>]+>/g, ' ')
     .replace(/^\s{0,3}(?:#{1,6}\s|>\s?|[-*+]\s|\d+[.)]\s)/gm, '');
@@ -82,7 +84,7 @@ export function sourceBlocks(text: string): SourceBlock[] {
     let kind: BlockKind = 'text';
     let key: string;
     if (fig) { kind = 'figure'; key = fig[1].toLowerCase(); }
-    else if (note) { kind = note[1].toLowerCase() as BlockKind; key = squash(body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, '')).slice(0, KEY); }
+    else if (note) { kind = note[1].toLowerCase() as BlockKind; key = squash(withMathText(body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, ''))).slice(0, KEY); }
     else if (/^(```|~~~)/.test(first)) { kind = 'code'; key = squash(buf.slice(1).join('\n')).slice(0, KEY); }
     else {
       key = squash(plain(body)).slice(0, KEY);

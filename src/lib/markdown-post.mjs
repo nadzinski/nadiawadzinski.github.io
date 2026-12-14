@@ -6,6 +6,8 @@
 //   Some text.[^margin: An aside.]           a margin note beside the paragraph
 //   [^margin: An aside.]                     on its own: a note on the paragraph before
 //   Some text.[^footnote: A reference.]      a numbered note at the end of the post
+//   The vectors $q_i$ and $k_j$.              inline maths (see math.mjs)
+//   $$q_i = W_Q x_i$$                        a formula on its own line (own paragraph)
 //
 // Figures are left as an empty marker here; the post page fills in the SVGs
 // when it renders (src/lib/figures.ts), so a redrawn figure shows on reload.
@@ -13,9 +15,11 @@
 // This is a Sätteri plugin (Astro's Markdown processor). Documents that use none
 // of the syntax are left alone; the rest are rewritten as a plain mdast tree.
 
+import { MATH, DISPLAY, texOf, mathNode } from './math.mjs';
+
 const FIGURE = /^::figure\[([a-z0-9-]+)\][ \t]*/i;
 const NOTE = /\[\^(margin|footnote):[ \t]*/i;
-const USES_EXTRAS = /^::figure\[|\[\^(margin|footnote):/im;
+const USES_EXTRAS = new RegExp(String.raw`^::figure\[|\[\^(margin|footnote):|` + MATH.source, 'im');
 
 const el = (type, hName, hProperties, children = []) => ({ type, data: { hName, hProperties }, children });
 const isBlank = (nodes) => nodes.every((n) => n.type === 'text' && !n.value.trim());
@@ -128,6 +132,45 @@ export function transformNotes(tree) {
   tree.children.push(...definitions);
 }
 
+/** `$…$` in text becomes a formula (math.mjs), anywhere but code. */
+/** Neighbouring text nodes as one: the parser can leave a run of text in pieces (around an unmatched _ or *, say). */
+function joinText(children) {
+  const joined = [];
+  for (const node of children) {
+    const last = joined.at(-1);
+    if (node.type === 'text' && last?.type === 'text') joined[joined.length - 1] = { type: 'text', value: last.value + node.value };
+    else joined.push(node);
+  }
+  return joined;
+}
+
+export function transformMath(parent) {
+  if (!Array.isArray(parent.children)) return;
+  parent.children = joinText(parent.children).flatMap((node) => {
+    // A paragraph that is only $$…$$: the formula on its own line.
+    if (node.type === 'paragraph') {
+      const kids = joinText(node.children);
+      const m = kids.length === 1 && kids[0].type === 'text' ? DISPLAY.exec(kids[0].value) : null;
+      if (m) return [el('mathDisplay', 'p', { className: ['math-display'] }, [mathNode(m[1].trim())])];
+    }
+    if (node.type === 'inlineMath') return [mathNode(node.value)];
+    if (node.type === 'text') {
+      const out = [];
+      let last = 0;
+      for (const m of node.value.matchAll(MATH)) {
+        if (m.index > last) out.push({ type: 'text', value: node.value.slice(last, m.index) });
+        out.push(mathNode(texOf(m)));
+        last = m.index + m[0].length;
+      }
+      if (!out.length) return [node];
+      if (last < node.value.length) out.push({ type: 'text', value: node.value.slice(last) });
+      return out;
+    }
+    if (!['code', 'inlineCode', 'html', 'math'].includes(node.type)) transformMath(node);
+    return [node];
+  });
+}
+
 /** The Sätteri plugin: `markdown.processor: satteri({ mdastPlugins: [postExtras] })`. */
 export const postExtras = {
   name: 'post-extras',
@@ -136,6 +179,7 @@ export const postExtras = {
     const tree = JSON.parse(JSON.stringify(root));
     transformFigures(tree);
     transformNotes(tree);
+    transformMath(tree);
     ctx.replaceNode(root, tree);
   },
 };

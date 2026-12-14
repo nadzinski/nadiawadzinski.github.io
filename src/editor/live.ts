@@ -7,8 +7,11 @@
 // paragraph with a note inside it, say) stay as they are; a click opens their
 // Markdown instead.
 //
+// A formula ($q_i$) is one piece in the text: a click opens its TeX in a small
+// box, and Enter (or clicking away) draws it again.
+//
 // Saving changes only the blocks you touched. Each is turned back into Markdown
-// (**bold**, *italic*, `code`, [text](link)) and spliced into the file; every
+// (**bold**, *italic*, `code`, [text](link), $maths$) and spliced into the file; every
 // other line stays exactly as it was. Text goes into the file as typed, so
 // typing Markdown works too: *word* comes back in italics after the save.
 //
@@ -16,6 +19,7 @@
 // resumes with the cursor where it was: Save never leaves live edit; Done does.
 
 import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, type SourceBlock } from './blocks';
+import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
 
 const H = { 'x-local-edit': '1' };
 const RESUME = 'le-live-resume';
@@ -61,6 +65,9 @@ const css = `
 .le-live-bar b { color: var(--c-ink); font-weight: 500; }
 .le-live-bar .st { color: var(--c-str); white-space: nowrap; }
 .le-live-bar .st.ok { color: var(--c-mute); }
+.le-live .math[contenteditable="false"] { cursor: pointer; border-radius: 2px; }
+.le-live .math[contenteditable="false"]:hover { background: var(--c-fig); box-shadow: 0 0 0 2px var(--c-fig); }
+.le-math-in { font: .8em/1.2 var(--mono); padding: 1px 4px; border: 1px solid var(--c-accent); border-radius: 2px; background: var(--c-bg); color: var(--c-ink); }
 .le-live-md { margin: 0 0 1.05em; border: 1px solid var(--c-accent); background: var(--c-fig); }
 .le-live-md .bar { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 5px 6px 5px 10px;
   border-bottom: 1px solid var(--c-rule); font: 12px/1.3 var(--mono); color: var(--c-mute); }
@@ -98,6 +105,8 @@ function walkUnits(prose: HTMLElement): HTMLElement[] {
 
 // Markdown that a page block can be turned back into without losing anything.
 const UNSAFE = /\[\^|<[a-z!/]|!\[|\]\[|^\s*\[[^\]]+\]:\s|\\|^ {4}|^\s*\||^\s*(?:```|~~~)/im;
+/** UNSAFE outside formulas: a formula's TeX (backslashes and all) comes back whole from its data-tex. */
+const unsafe = (md: string) => UNSAFE.test(md.replace(MATH, 'x'));
 const simpleList = (u: HTMLElement) =>
   !u.querySelector('ul, ol, pre, blockquote, table') && [...u.children].every((li) => li.tagName === 'LI' && li.querySelectorAll('p').length <= 1);
 const simpleQuote = (u: HTMLElement) => [...u.children].every((c) => c.tagName === 'P');
@@ -108,16 +117,17 @@ function kindOf(u: HTMLElement, block: SourceBlock | undefined, md: string): Kin
   if (block.kind === 'figure') {
     const caption = md.replace(/^::figure\[[^\]]*\]/i, '');
     const shown = u.querySelector('figcaption');
-    return u.matches('figure[data-figure]') && !UNSAFE.test(caption) && (shown ? sameText(caption, shown) : !caption.trim()) ? 'figure' : 'markdown';
+    return u.matches('figure[data-figure]') && !unsafe(caption) && (shown ? sameText(caption, shown) : !caption.trim()) ? 'figure' : 'markdown';
   }
   if (u.closest('.margin-notes')) {
     const body = md.replace(/^\s*\[\^margin:\s*/i, '').replace(/\]\s*$/, '');
-    return block.kind === 'margin' && !UNSAFE.test(body) && sameText(body, u) ? 'note' : 'markdown';
+    return block.kind === 'margin' && !unsafe(body) && sameText(body, u) ? 'note' : 'markdown';
   }
   // Footnotes are fine (each marker keeps its Markdown); a note inside a paragraph isn't.
   const notes = scanNotes(md);
   const refs = notes.filter((n) => n.kind !== 'margin');
-  if (refs.length < notes.length || UNSAFE.test(withoutNotes(md)) || refs.some((n) => UNSAFE.test(n.body))) return 'markdown';
+  if (refs.length < notes.length || unsafe(withoutNotes(md)) || refs.some((n) => unsafe(n.body))) return 'markdown';
+  if (DISPLAY.test(md)) return 'markdown'; // a formula on its own line: its $$ is kept by editing the Markdown
   if (!sameText(md, u) || u.querySelectorAll('a[data-footnote-ref]').length !== refs.length) return 'markdown';
   if (block.kind === 'heading' && /^H[1-6]$/.test(u.tagName)) return 'text';
   if (block.kind === 'list' && u.matches('ul, ol') && simpleList(u)) return 'text';
@@ -148,6 +158,7 @@ function inline(node: Node, sup?: SupFn): string {
       case 'A': out += `[${inline(c, sup)}](${c.getAttribute('href') ?? ''})`; break;
       case 'IMG': out += `![${c.getAttribute('alt') ?? ''}](${c.getAttribute('src') ?? ''})`; break;
       case 'SUP': out += c.querySelector('[data-footnote-ref]') ? sup?.(c) ?? '' : inline(c, sup); break;
+      case 'SPAN': out += c.classList.contains('math') ? `$${c.dataset.tex ?? ''}$` : inline(c, sup); break;
       default: out += inline(c, sup); // spans and the like that editing leaves behind
     }
   }
@@ -286,6 +297,8 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   });
   for (const aside of prose.querySelectorAll<HTMLElement>('.margin-notes')) aside.contentEditable = 'false';
   for (const f of prose.querySelectorAll<HTMLElement>('.footnotes')) f.contentEditable = 'false';
+  // Formulas are one piece each: typed around, not into (a click edits their TeX).
+  for (const m of prose.querySelectorAll<HTMLElement>('span.math')) m.contentEditable = 'false';
 
   // Footnotes. Each marker remembers the Markdown it came from; the notes of
   // paragraphs edited as they look can be edited at the bottom.
@@ -686,8 +699,42 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   }
   noteBtn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the text
   noteBtn.addEventListener('click', addFootnote);
+  /** Open a formula's TeX in a small box in its place; Enter or a click away draws it again, Escape leaves it as it was. */
+  function editMath(span: HTMLElement) {
+    if (span.querySelector('input')) return;
+    const was = span.dataset.tex ?? '';
+    const input = el('input', { className: 'le-math-in', value: was, spellcheck: false });
+    const fit = () => { input.size = Math.max(3, input.value.length + 1); };
+    fit();
+    span.replaceChildren(input);
+    input.focus();
+    input.select();
+    let finished = false;
+    const finish = (keep: boolean) => {
+      if (finished) return;
+      finished = true;
+      const tex = keep ? input.value.trim() : was;
+      if (!tex) { span.remove(); touch(); return; }
+      const t = document.createElement('template');
+      t.innerHTML = mathHTML(tex);
+      const drawn = t.content.firstElementChild as HTMLElement;
+      drawn.contentEditable = 'false';
+      span.replaceWith(drawn);
+      if (tex !== was) touch();
+    };
+    input.addEventListener('input', (e) => { e.stopPropagation(); span.dataset.tex = input.value; fit(); });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
   prose.addEventListener('click', (e) => {
     if (!(e.target instanceof Element)) return;
+    // A formula in text being edited as it looks (not in a block shown as Markdown).
+    const math = e.target.closest<HTMLElement>('span.math');
+    if (math && math.parentElement?.closest('[contenteditable]')?.getAttribute('contenteditable') === 'true') { e.preventDefault(); editMath(math); return; }
     const marker = e.target.closest('a[data-footnote-ref]');
     const back = e.target.closest('a[data-footnote-backref]');
     if (marker) { e.preventDefault(); const li = noteFor(marker); if (li) toNote(li); }
@@ -699,7 +746,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   prose.addEventListener('input', () => { renumber(); touch(); });
   title?.addEventListener('input', touch);
   const onKey = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLTextAreaElement) return;
+    if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === 'Enter' && singleLine(e.target)) {
       e.preventDefault();
@@ -732,7 +779,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   title?.addEventListener('keydown', onKey);
   // Paste plain text only; a blank line in it starts a new paragraph.
   const onPaste = (e: ClipboardEvent) => {
-    if (e.target instanceof HTMLTextAreaElement) return;
+    if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain') ?? '';
     if (singleLine(e.target)) { document.execCommand('insertText', false, text.replace(/\s+/g, ' ')); return; }
