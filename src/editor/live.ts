@@ -394,6 +394,9 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   };
   fitBar();
   addEventListener('resize', fitBar);
+  // The dock can change width while live edit is on (its Live edit button now reads "Live edit: on").
+  const dockEl = document.querySelector('.le-dock');
+  if (dockEl) new ResizeObserver(fitBar).observe(dockEl);
 
   let dirty = false;
   const setStatus = (text: string, ok = false) => { status.textContent = text; status.classList.toggle('ok', ok); };

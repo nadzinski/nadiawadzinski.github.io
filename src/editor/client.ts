@@ -29,6 +29,8 @@ a.le-btn:hover { color: var(--c-bg); }
 .le-dock { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; gap: 6px; align-items: center; font: 12px/1 var(--mono);
   background: var(--c-bg); border: 1px solid var(--c-rule); padding: 6px; border-radius: 3px; box-shadow: 0 2px 10px rgb(0 0 0 / .08); }
 .le-dock .le-tag { color: var(--c-mute); padding: 0 4px; }
+/* While live edit is on, the dock keeps only what still applies (its own bar has Save and Done). */
+.le-live .le-dock .le-not-live { display: none; }
 .to-top { bottom: 64px !important; }
 .le-new { position: fixed; right: 16px; bottom: 60px; z-index: 50; width: min(360px, calc(100vw - 32px)); background: var(--c-bg);
   border: 1px solid var(--c-accent); padding: 12px; display: grid; gap: 8px; font: 12px/1.4 var(--mono); }
@@ -302,13 +304,13 @@ if (!inPhoneFrame) {
     }
     block.prepend(buttons);
   }
-  toggleBtn = el('button', { className: 'le-b', type: 'button' });
+  toggleBtn = el('button', { className: 'le-b le-not-live', type: 'button' });
   toggleBtn.addEventListener('click', () => setEnabled(!enabled));
-  const newBtn = el('button', { className: 'le-b', textContent: 'New post', type: 'button' });
+  const newBtn = el('button', { className: 'le-b le-not-live', textContent: 'New post', type: 'button' });
   newBtn.addEventListener('click', () => { document.querySelector('.le-drafts')?.remove(); newPostForm(); });
-  const draftsBtn = el('button', { className: 'le-b', textContent: 'Drafts', type: 'button' });
+  const draftsBtn = el('button', { className: 'le-b le-not-live', textContent: 'Drafts', type: 'button' });
   draftsBtn.addEventListener('click', draftsList);
-  const samplesBtn = el('button', { className: 'le-b', type: 'button', title: 'List draft posts on the homepage, as if published (local only)' });
+  const samplesBtn = el('button', { className: 'le-b le-not-live', type: 'button', title: 'List draft posts on the homepage, as if published (local only)' });
   let showDrafts = false;
   const paintSamples = () => { samplesBtn.textContent = showDrafts ? 'Drafts in listings: shown' : 'Drafts in listings: hidden'; samplesBtn.classList.toggle('primary', showDrafts); };
   samplesBtn.addEventListener('click', async () => {
@@ -322,9 +324,25 @@ if (!inPhoneFrame) {
   phoneBtn.addEventListener('click', () => setPhone(!phoneOpen));
   document.head.append(el('style', { textContent: phoneCss }));
   guidesBtn = el('button', { className: 'le-b', textContent: 'Guides', type: 'button', title: 'Show alignment guides' });
-  const cropLink = el('a', { className: 'le-b', textContent: 'Crop photo', href: '/__crop', title: 'Re-crop the header photo' });
+  const cropLink = el('a', { className: 'le-b le-not-live', textContent: 'Crop photo', href: '/__crop', title: 'Re-crop the header photo' });
+  // Live edit from the dock, on a post's page (the same as the post's own hover button). While it's on,
+  // the button says so; Save and Done are in live edit's bar.
+  const post = document.querySelector<HTMLElement>('article[data-edit-src]');
+  const liveBtn = post?.querySelector('.prose') ? el('button', { className: 'le-b', type: 'button' }) : null;
+  if (liveBtn && post) {
+    const paintLive = () => {
+      const on = document.documentElement.classList.contains('le-live');
+      liveBtn.textContent = on ? 'Live edit: on' : 'Live edit';
+      liveBtn.classList.toggle('primary', on);
+      liveBtn.disabled = on;
+      liveBtn.title = on ? 'Save or leave with the live edit bar (bottom left)' : 'Edit the post as it looks';
+    };
+    liveBtn.addEventListener('click', () => { if (!post.dataset.leOpen) enterLive(post); });
+    new MutationObserver(paintLive).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    paintLive();
+  }
   guidesBtn.addEventListener('click', () => setGuides(!guidesOn()));
-  document.body.append(el('div', { className: 'le-dock' }, el('span', { className: 'le-tag' }, 'local'), toggleBtn, samplesBtn, draftsBtn, newBtn, phoneBtn, guidesBtn, cropLink));
+  document.body.append(el('div', { className: 'le-dock' }, el('span', { className: 'le-tag' }, 'local'), ...(liveBtn ? [liveBtn] : []), toggleBtn, samplesBtn, draftsBtn, newBtn, phoneBtn, guidesBtn, cropLink));
   drawGuides();
   renderPhone();
   setEnabled(enabled);
