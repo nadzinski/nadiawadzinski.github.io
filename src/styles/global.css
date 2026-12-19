@@ -4,6 +4,10 @@
   --c-rule: #dcdad3; --c-faint: #eae9e3; --c-accent: #353b9e; --c-code: #eeede8;
   --c-uline: #bdbfd8; --c-sel: #e2e2f0; --c-str: #8a3b6e; --c-fig: #fbfbf9;
   --c-accmid: #6f74c4; --c-acclt: #b8bae0; --c-tree: #cbcac2;
+  /* Token colours, for figures that show where mixed information came from (her uses the accent).
+     Picked by measured distance under simulated colour blindness, with a dark/pale pairing for the
+     pairs red-green colour blindness merges; figures also give each token its own hatch direction. */
+  --c-t-alice: #c4401c; --c-t-found: #1f6b3a; --c-t-old: #e08cb8; --c-t-notebook: #d9b52a;
   --mono: "Red Hat Mono", ui-monospace, Menlo, monospace;
   --serif: "PT Serif", Georgia, serif;
   --text: 17.5px; /* body text size; smaller on phones (see below) */
@@ -16,6 +20,7 @@
     --c-rule: #2b303c; --c-faint: #1d212b; --c-accent: #9ea8ff; --c-code: #1b1f29;
     --c-uline: #4d548a; --c-sel: #2f3566; --c-str: #e39ac4; --c-fig: #191d26;
     --c-accmid: #6d76c9; --c-acclt: #3d4370; --c-tree: #3a4050;
+    --c-t-alice: #f2805a; --c-t-found: #7fd69a; --c-t-old: #f7b8d8; --c-t-notebook: #f5dc7a;
     color-scheme: dark;
   }
 }
@@ -32,6 +37,10 @@ svg [fill="#6f74c4"]{fill:var(--c-accmid)} svg [stroke="#6f74c4"]{stroke:var(--c
 svg [fill="#b8bae0"]{fill:var(--c-acclt)} svg [stroke="#b8bae0"]{stroke:var(--c-acclt)}
 svg [fill="#cbcac2"]{fill:var(--c-tree)} svg [stroke="#cbcac2"]{stroke:var(--c-tree)}
 svg [fill="#8a3b6e"]{fill:var(--c-str)} svg [stroke="#8a3b6e"]{stroke:var(--c-str)}
+svg [fill="#c4401c"]{fill:var(--c-t-alice)} svg [stroke="#c4401c"]{stroke:var(--c-t-alice)}
+svg [fill="#1f6b3a"]{fill:var(--c-t-found)} svg [stroke="#1f6b3a"]{stroke:var(--c-t-found)}
+svg [fill="#e08cb8"]{fill:var(--c-t-old)} svg [stroke="#e08cb8"]{stroke:var(--c-t-old)}
+svg [fill="#d9b52a"]{fill:var(--c-t-notebook)} svg [stroke="#d9b52a"]{stroke:var(--c-t-notebook)}
 
 /* Code: Shiki's css-variables theme, mapped onto the palette. */
 :root {
