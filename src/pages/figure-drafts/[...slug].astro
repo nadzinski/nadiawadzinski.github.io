@@ -17,9 +17,11 @@ export async function getStaticPaths() {
 
 // section/after: for a figure that isn't in a post yet, the post section it's
 // proposed for and the figure it would follow (in any version's meta.json).
-interface Meta { title?: string; summary?: string; relationships?: string[]; tryThis?: string[]; notes?: string[]; section?: string; after?: string }
+// figure/group: for a new round of drafts kept apart from the old ones, the
+// post's ::figure[name] this folder drafts, and a section of its own for them.
+interface Meta { title?: string; summary?: string; relationships?: string[]; tryThis?: string[]; notes?: string[]; section?: string; after?: string; figure?: string; group?: string }
 interface Version { folder: string; src: string; id: string; meta: Meta }
-interface Draft { name: string; post?: string; before?: string; after?: string; proposedAfter?: string; versions: Version[]; section: string; pos: number; changed: number }
+interface Draft { name: string; figure: string; post?: string; before?: string; after?: string; proposedAfter?: string; versions: Version[]; section: string; pos: number; changed: number }
 interface Group { title: string; pos: number; drafts: Draft[]; latest: boolean }
 
 const metas = import.meta.glob<Meta>('/figure-drafts/*/*/meta.json', { eager: true, import: 'default' });
@@ -48,7 +50,8 @@ for (const [path, meta] of Object.entries(metas).sort(([a], [b]) => a.localeComp
 }
 // Where each figure sits: the post section (## heading) before its
 // ::figure[name], and its place in the post. A figure not in a post yet goes
-// where its meta.json proposes (section, after), or under "Other drafts".
+// where its meta.json proposes (section, after), or under "Other drafts". A
+// round with a group of its own sits just after its figure's section.
 const headings: { title: string; pos: number }[] = [];
 const figurePos = new Map<string, { section: string; pos: number }>();
 for (const text of Object.values(posts)) {
@@ -63,17 +66,18 @@ for (const text of Object.values(posts)) {
   }
 }
 const drafts: Draft[] = [...byFigure].map(([name, versions]) => {
-  const meta = versions.find((v) => v.meta.section || v.meta.after)?.meta ?? {};
-  const placed = figurePos.get(name);
+  const meta = versions.find((v) => v.meta.section || v.meta.after || v.meta.figure || v.meta.group)?.meta ?? {};
+  const figure = meta.figure ?? name;
+  const placed = figurePos.get(figure);
   const near = meta.after ? figurePos.get(meta.after) : undefined;
-  const section = placed?.section ?? near?.section ?? meta.section ?? 'Other drafts';
+  const section = meta.group ?? placed?.section ?? near?.section ?? meta.section ?? 'Other drafts';
   const pos = placed?.pos ?? (near ? near.pos + .5 : Infinity);
-  return { name, versions, ...context(name), proposedAfter: placed ? undefined : meta.after, section, pos, changed: lastChanged(name) };
+  return { name, figure, versions, ...context(figure), proposedAfter: placed ? undefined : meta.after, section, pos, changed: lastChanged(name) };
 });
 const groups: Group[] = [];
 for (const d of drafts.sort((a, b) => a.pos - b.pos)) {
   let g = groups.find((x) => x.title === d.section);
-  if (!g) groups.push(g = { title: d.section, pos: headings.find((h) => h.title === d.section)?.pos ?? Infinity, drafts: [], latest: false });
+  if (!g) groups.push(g = { title: d.section, pos: headings.find((h) => h.title === d.section)?.pos ?? d.pos, drafts: [], latest: false });
   g.drafts.push(d);
 }
 groups.sort((a, b) => a.pos - b.pos);
@@ -110,7 +114,8 @@ if (latest) latest.latest = true;
       <div class="row">
         <div class="gut">figure</div>
         <div>
-          <h2><code>::figure[{d.name}]</code></h2>
+          <h2><code>::figure[{d.figure}]</code></h2>
+          {d.figure !== d.name && <p class="where">A new round, in <code>figure-drafts/{d.name}/</code>.</p>}
           {d.post && <p class="where">In <a href={`/writing/${d.post}/`}>{d.post}</a>, between:</p>}
           {d.proposedAfter && <p class="where">Not in the post yet: proposed after <code>::figure[{d.proposedAfter}]</code>. See its notes for where and how.</p>}
           {d.before && <p class="ctx">{d.before}</p>}
