@@ -13,7 +13,7 @@
 // + - = < > and their Unicode forms (− · × ≤ ≥ ≠ ≈ → ∈ …), _x _{...} ^x ^{...},
 // \cdot \times \le \leq \ge \geq \ne \neq \approx \to \in \ldots \dots \cdots
 // \top \prime \infty, Greek letters (\alpha … \omega, \Gamma … \Omega),
-// \sqrt{...}, \frac{a}{b} (written a/b), \text{...} and \operatorname{...}
+// \sqrt{...} (√d_k, or √(…) round more than one symbol), \frac{a}{b} (written a/b), \text{...} and \operatorname{...}
 // (upright), and \exp \log \max \min \sin \cos \softmax. Anything else is shown
 // as written, so a slip is visible on the page.
 //
@@ -148,7 +148,14 @@ function layout(nodes) {
         } else out.push({ tag: n.t, kids: layout(n.kids) });
         break;
       }
-      case 'sqrt': out.push('√', { tag: 'span', cls: 'math-root', kids: layout(n.kids) }); break;
+      case 'sqrt': {
+        // No bar over the root: the body font has no √, so each device draws a different one and a bar
+        // can't be set to meet it. One symbol (with its sub/superscripts) reads plainly, √d_k; more gets
+        // brackets, √(a + b).
+        const single = n.kids.length > 0 && ['i', 'n', 'x'].includes(n.kids[0].t) && n.kids.slice(1).every((k) => k.t === 'sub' || k.t === 'sup');
+        out.push('√', ...(single ? layout(n.kids) : ['(', ...layout(n.kids), ')']));
+        break;
+      }
     }
   });
   // Neighbouring strings and italic letters merge, so the markup stays small.

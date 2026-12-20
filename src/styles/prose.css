@@ -51,7 +51,6 @@
 .math sub { bottom: -.28em; margin: 0 .1em 0 .02em; }
 .math i + sub { margin-left: -.04em; } /* tuck a subscript in under an italic letter */
 .math sup { bottom: .5em; margin: 0 .1em 0 .04em; }
-.math-root { border-top: .06em solid currentColor; padding: .06em .05em 0 .08em; }
 .math-ss { display: inline-flex; flex-direction: column; vertical-align: .5em; margin: 0 .1em 0 .03em; line-height: 1; }
 .math-ss > sup, .math-ss > sub { position: static; font-size: .72em; line-height: 1.2; margin: 0; }
 .math i + .math-ss { margin-left: -.03em; }
