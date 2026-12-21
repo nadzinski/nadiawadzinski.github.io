@@ -60,8 +60,10 @@ builds without the primer; rerun the command after changing a drawing there.
 it in `widgets`, naming a module that exports `mount(pen, root, { phone, state })`,
 and keeps its static drawing too. `npm run figures` then also bundles it, with the
 primer's pen engine and interactive runtime, into `src/figures/<post>/<name>.widget.js`
-(one ES module, made with Rolldown, which comes with Vite). The bundle is committed
-like the SVGs. In the post, the static SVGs stay in the page for readers without
+(one ES module, made with Rolldown, which comes with Vite). The bundle carries the
+pen font's glyph data, so it opens with the font's copyright notice and SIL Open Font
+License, read from the primer's `fonts/OFL.txt` (the script warns while that file still
+has the licence template's placeholder lines). The bundle is committed like the SVGs. In the post, the static SVGs stay in the page for readers without
 JavaScript, feed readers and print; `src/components/FigureWidgets.astro`, included
 only on posts that use an interactive figure, loads that figure's bundle and puts
 the live figure in their place, in the phone layout below the same breakpoint as
