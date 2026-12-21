@@ -329,8 +329,18 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   // out, since adding a footnote renumbers the ones after it.
   // An empty style attribute is left out too: setting a style and removing it
   // again leaves one behind (browser tools and extensions do this), and it
-  // would make an untouched block look edited.
-  const html = (e: Element) => e.outerHTML.replace(/ style=""/g, '');
+  // would make an untouched block look edited. A figure is compared by its
+  // caption, not its drawing, which isn't edited here: an interactive figure
+  // redraws itself as it is used, and may first draw after this snapshot.
+  const html = (e: Element) => {
+    let n = e;
+    if (e.matches('figure[data-figure]')) {
+      n = e.cloneNode(false) as Element;
+      const caption = e.querySelector('figcaption');
+      if (caption) n.append(caption.cloneNode(true));
+    }
+    return n.outerHTML.replace(/ style=""/g, '');
+  };
   const own = (u: HTMLElement) => html(u).replace(/(<a [^>]*data-footnote-ref[^>]*>)[^<]*(<\/a>)/g, '$1$2');
   const withNotes = (u: HTMLElement) => own(u) + [...u.querySelectorAll('a[data-footnote-ref]')].map((a) => { const li = noteFor(a); return li ? html(li) : ''; }).join('');
   const before = new WeakMap<HTMLElement, string>();

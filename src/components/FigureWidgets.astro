@@ -1,0 +1,59 @@
+---
+// Interactive figures. The post page includes this only when the post uses
+// one (hasWidgets in src/lib/figures.ts), and outside the post's prose, so the
+// editors' view of the prose has no script in it.
+//
+// Each interactive figure arrives as its static SVGs in <div data-widget="URL">
+// (src/lib/figures.ts): readers without JavaScript and feed readers get those,
+// and so does everyone until the bundle has loaded. This script loads each
+// bundle (src/figures/<post>/<name>.widget.js, from scripts/figures.mjs) and
+// puts the live figure in the SVGs' place, in the same <figure>, so its id,
+// number, caption and frame stay as they were. The SVGs stay in the page,
+// hidden on screen, and are what prints (prose.css, .fig-art.live). The live
+// figure is drawn in the phone layout where the page would show the phone SVG,
+// and mounted again in the other layout when the width crosses the breakpoint;
+// the reader's place in it (the widget's state) carries over. If a bundle fails
+// to load, the static figure stays.
+---
+<script>
+  // The breakpoint at which prose.css shows .fig-phone instead of .fig-reading.
+  const PHONE = matchMedia('(max-width: 42rem)');
+
+  interface Widget { mount(root: HTMLElement, options: { phone: boolean; state: object }): unknown }
+
+  async function enhance(art: HTMLElement) {
+    const name = art.closest<HTMLElement>('figure[data-figure]')?.dataset.figure;
+    const url = art.dataset.widget;
+    if (!name || !url) return;
+    let widget: Widget;
+    try {
+      widget = await import(/* @vite-ignore */ url);
+    } catch (error) {
+      console.error(`::figure[${name}]: couldn't load ${url}, so the static drawing stays.`, error);
+      return;
+    }
+    const state = {};
+    let shown: HTMLElement | null = null;
+    const show = () => {
+      const phone = PHONE.matches;
+      const host = document.createElement('div');
+      host.className = 'fig-live';
+      // The drawing's ids (and its wobble) come from this; unlike the static SVGs', which stay in the page.
+      host.id = `${name}-${phone ? 'phone' : 'reading'}-live`;
+      try {
+        widget.mount(host, { phone, state });
+      } catch (error) {
+        console.error(`::figure[${name}]: the interactive figure failed to draw.`, error);
+        return;
+      }
+      if (shown) shown.replaceWith(host);
+      else art.append(host);
+      shown = host;
+      art.classList.add('live');
+    };
+    show();
+    PHONE.addEventListener('change', show);
+  }
+
+  for (const art of document.querySelectorAll<HTMLElement>('.prose [data-widget]')) enhance(art);
+</script>

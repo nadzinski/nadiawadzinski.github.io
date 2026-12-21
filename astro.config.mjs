@@ -3,7 +3,8 @@ import mdx from '@astrojs/mdx';
 import editMode from './src/editor/integration.mjs';
 import { satteri } from '@astrojs/markdown-satteri';
 import { postExtras } from './src/lib/markdown-post.mjs';
-import { cp, access } from 'node:fs/promises';
+import { cp, access, readdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +41,33 @@ function annotatedLlmPassthrough() {
 }
 
 /**
+ * src/lib/figures.ts imports every interactive figure's bundle
+ * (src/figures/<post>/<name>.widget.js) by URL, so a build copies each one into
+ * _astro/, including those of drafts it doesn't build. After the build, remove
+ * the bundles no page uses, so a build without drafts holds nothing of them.
+ */
+function unusedWidgetBundles() {
+  return {
+    name: 'unused-widget-bundles',
+    hooks: {
+      'astro:build:done': async ({ dir, logger }) => {
+        const out = fileURLToPath(dir);
+        const bundles = (await readdir(join(out, '_astro')).catch(() => [])).filter((f) => /\.widget\.[\w-]+\.js$/.test(f));
+        if (!bundles.length) return;
+        const pages = (await readdir(out, { recursive: true })).filter((f) => f.endsWith('.html') && !f.startsWith('annotated-llm'));
+        const used = new Set();
+        for (const page of pages) for (const m of (await readFile(join(out, page), 'utf8')).matchAll(/\/_astro\/([^"'\s]+\.widget\.[\w-]+\.js)/g)) used.add(m[1]);
+        for (const b of bundles) {
+          if (used.has(b)) continue;
+          await rm(join(out, '_astro', b));
+          logger.info(`removed _astro/${b}: no page in this build uses it`);
+        }
+      },
+    },
+  };
+}
+
+/**
  * Code fences can carry a caption and a filename:
  *   ```python title="tracing.py" caption="Setting up a tracer"
  * which renders as a numbered "Listing N." block.
@@ -69,7 +97,7 @@ export default defineConfig({
   site: 'https://nadiawadzinski.com',
   devToolbar: { enabled: false },
   vite: primerVite,
-  integrations: [mdx(), annotatedLlmPassthrough(), editMode()],
+  integrations: [mdx(), unusedWidgetBundles(), annotatedLlmPassthrough(), editMode()],
   markdown: {
     // Sätteri (Astro's default processor) plus the post syntax: ::figure[name],
     // [^margin: …] and [^footnote: …]. See src/lib/markdown-post.mjs.

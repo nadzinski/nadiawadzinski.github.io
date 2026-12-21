@@ -1,5 +1,5 @@
 {
   "extends": "astro/tsconfigs/strict",
   "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist", "annotated-llm"]
+  "exclude": ["dist", "annotated-llm", "src/figures/**/*.widget.js"]
 }

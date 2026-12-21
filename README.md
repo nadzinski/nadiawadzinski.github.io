@@ -40,6 +40,7 @@ Extras:
   `src/figures/<post>/latency-chart-reading.svg` (and `-phone.svg` on narrow screens).
   Text after it on the same line becomes the caption. Until the SVG exists, drafts show a
   "Not drawn yet" box; a published post with a missing drawing fails the build.
+  An interactive figure is written the same way (see "Interactive figures" below).
 - **Margin notes and footnotes** use the Inference Engineering Primer's syntax:
   `text.[^margin: An aside.]` puts the note to the right of its paragraph (below it when
   the window is narrower than 1220px);
@@ -52,8 +53,21 @@ Extras:
 The pen drawings come from the book's drawing engine in the sibling repository
 `../inference-eng-primer`. `npm run figures` redraws them in this site's colours
 (so they follow dark mode) and writes the SVGs to `src/figures/`. The list of
-figures for each post is in `scripts/figures.mjs`. The SVGs are committed, so the site
+figures for each post is in `src/figures/<post>/index.mjs`. The SVGs are committed, so the site
 builds without the primer; rerun the command after changing a drawing there.
+
+**Interactive figures.** A figure can also be live. Its post's `index.mjs` lists
+it in `widgets`, naming a module that exports `mount(pen, root, { phone, state })`,
+and keeps its static drawing too. `npm run figures` then also bundles it, with the
+primer's pen engine and interactive runtime, into `src/figures/<post>/<name>.widget.js`
+(one ES module, made with Rolldown, which comes with Vite). The bundle is committed
+like the SVGs. In the post, the static SVGs stay in the page for readers without
+JavaScript, feed readers and print; `src/components/FigureWidgets.astro`, included
+only on posts that use an interactive figure, loads that figure's bundle and puts
+the live figure in their place, in the phone layout below the same breakpoint as
+the phone SVG, mounting it again if the width crosses it. A build removes bundles
+that no page uses (`astro.config.mjs`). How a draft becomes one: "Putting a figure
+in a post" in `figure-drafts/README.md`.
 
 ## Editing in the browser (local only)
 

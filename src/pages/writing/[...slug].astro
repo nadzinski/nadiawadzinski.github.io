@@ -4,8 +4,10 @@ import Base from '../../layouts/Base.astro';
 import Editable from '../../components/Editable.astro';
 import SiteBar from '../../components/SiteBar.astro';
 import PostBody from '../../components/PostBody.astro';
+import FigureWidgets from '../../components/FigureWidgets.astro';
 import '../../styles/prose.css';
 import { getPostPages, postUrl, isoDate, readingMinutes, type Post } from '../../lib/posts';
+import { hasWidgets } from '../../lib/figures';
 
 export async function getStaticPaths() {
   const posts = await getPostPages();
@@ -22,6 +24,8 @@ const { Content, headings } = await render(post);
 // Leave out the heading of the generated footnote list.
 const sections = headings.filter((h) => h.depth === 2 && h.slug !== 'footnote-label');
 const minutes = readingMinutes(post.body);
+// Interactive figures need their loader; posts without any get no script for them.
+const widgets = hasWidgets(post.id, post.body ?? '');
 ---
 <Base title={post.data.title} description={post.data.description}>
   <SiteBar back={{ href: "/#writing", label: "Writing" }} />
@@ -65,6 +69,7 @@ const minutes = readingMinutes(post.body);
       </div>
     )}
   </Editable>
+  {widgets && <FigureWidgets />}
 </Base>
 
 <style>
