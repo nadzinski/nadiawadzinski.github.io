@@ -84,7 +84,12 @@ export function sourceBlocks(text: string): SourceBlock[] {
     let kind: BlockKind = 'text';
     let key: string;
     if (fig) { kind = 'figure'; key = fig[1].toLowerCase(); }
-    else if (note) { kind = note[1].toLowerCase() as BlockKind; key = squash(withMathText(body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, ''))).slice(0, KEY); }
+    else if (note) {
+      kind = note[1].toLowerCase() as BlockKind;
+      // Links count by their text, as in plain(): the page doesn't show their URLs.
+      const text = body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
+      key = squash(withMathText(text)).slice(0, KEY);
+    }
     else if (/^(```|~~~)/.test(first)) { kind = 'code'; key = squash(buf.slice(1).join('\n')).slice(0, KEY); }
     else {
       key = squash(plain(body)).slice(0, KEY);

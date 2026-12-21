@@ -17,6 +17,10 @@
 //
 // The page reloads after a save (the dev server re-renders it), and live edit
 // resumes with the cursor where it was: Save never leaves live edit; Done does.
+//
+// Copying or cutting across blocks (or a whole block) puts their Markdown on
+// the clipboard, margin notes and figures included, and pasting it back puts
+// the blocks in as Markdown; see "Copy, cut and paste" below.
 
 import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, type SourceBlock } from './blocks';
 import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
@@ -73,6 +77,9 @@ const css = `
   border-bottom: 1px solid var(--c-rule); font: 12px/1.3 var(--mono); color: var(--c-mute); }
 .le-live-md textarea { display: block; width: 100%; min-height: 70px; border: 0; outline: 0; resize: vertical; padding: 12px 14px;
   background: transparent; color: var(--c-ink); font: 13.5px/1.6 var(--mono); }
+.le-live .le-pasted { margin: 0 0 1.05em; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); color: var(--c-ink); }
+.le-live .le-pasted:not(.le-pasted + .le-pasted)::before { content: "Pasted Markdown · shown on the page after you save"; display: block;
+  margin-bottom: 8px; font: 11px/1.3 var(--mono); color: var(--c-mute); white-space: normal; }
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, any> = {}, ...kids: (Node | string)[]) {
@@ -181,6 +188,39 @@ function toMarkdown(u: HTMLElement, kind: Kind, sup?: SupFn): string {
   if (t === 'BLOCKQUOTE') return [...u.children].map((p) => line(p, sup)).filter(Boolean).map((s) => '> ' + s).join('\n>\n');
   return line(u, sup);
 }
+
+// ── Markdown on the clipboard ─────────────────────────────────────────────
+/** Blocks copied in live edit, as Markdown. The same text goes on the clipboard as plain text too. */
+const MD_TYPE = 'text/x-live-edit-markdown';
+
+/** Markdown split at its blank lines into blocks, each as written (a fenced code block stays whole). */
+function mdBlocks(md: string): string[] {
+  const out: string[] = [];
+  let buf: string[] = [];
+  let fence: string | null = null;
+  for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (fence) {
+      buf.push(line);
+      if (line.trim().startsWith(fence)) fence = null;
+    } else if (!line.trim()) {
+      if (buf.length) out.push(buf.join('\n'));
+      buf = [];
+    } else {
+      fence = line.trim().match(/^(```|~~~)/)?.[1] ?? null;
+      buf.push(line);
+    }
+  }
+  if (buf.length) out.push(buf.join('\n'));
+  return out;
+}
+/** The text of a block that is only a margin note, `[^margin: …]`; otherwise null. */
+function marginNoteBody(md: string) {
+  const n = scanNotes(md);
+  return n.length === 1 && n[0].kind === 'margin' && n[0].start === 0 && n[0].end === md.trimEnd().length ? n[0].body : null;
+}
+/** A line that starts a Markdown block: a heading, list item, quote, margin note or footnote line, figure, code fence or display formula. */
+const BLOCK_LINE = /^(?:\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)|\[\^(?:margin|footnote):|::figure\[|\s*(?:```|~~~|\$\$))/i;
+const looksLikeBlocks = (text: string) => text.split(/\r?\n/).some((l) => BLOCK_LINE.test(l));
 
 // ── Cursor position, kept across the reload after a save ──────────────────
 function caretNow(units: HTMLElement[], path: string): Caret | null {
@@ -410,7 +450,14 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
 
   let dirty = false;
   const setStatus = (text: string, ok = false) => { status.textContent = text; status.classList.toggle('ok', ok); };
-  const touch = () => { dirty = true; setStatus('unsaved'); };
+  // Cut and paste change the page themselves, so the browser's undo doesn't
+  // know about them: ⌘Z undoes them here (see keep()), but only while nothing
+  // else has changed since. `spot` is where a paste goes if the cursor hasn't
+  // moved since the last cut or paste.
+  const ourUndo: (() => void)[] = [];
+  let spot: { node: Node; offset: number; before: Element | null } | null = null;
+  const changed = () => { dirty = true; setStatus('unsaved'); };
+  const touch = () => { ourUndo.length = 0; spot = null; changed(); };
   addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 
   // ── Markdown for blocks that can't be edited as they look ──
@@ -420,6 +467,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     if (openBoxes.has(k)) { openBoxes.get(k)!.querySelector('textarea')!.focus(); return; }
     const members = walkUnits(prose).filter((u) => u.dataset.leSrc === String(k));
     if (!members.length) return;
+    ourUndo.length = 0;
     const ta = el('textarea', { value: overrides.get(k) ?? original(k), spellcheck: true });
     const revert = el('button', { className: 'le-b', type: 'button', textContent: 'Revert' });
     const box = el('div', { className: 'le-live-md le-x', contentEditable: 'false' },
@@ -435,6 +483,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     };
     ta.addEventListener('input', () => { overrides.set(k, ta.value); fit(); touch(); });
     revert.addEventListener('click', () => {
+      ourUndo.length = 0;
       overrides.delete(k); box.remove(); openBoxes.delete(k);
       members.forEach((u) => u.style.removeProperty('display'));
       if (!anyChanges()) { dirty = false; setStatus('no changes', true); }
@@ -444,7 +493,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     ta.focus();
   }
   let notesChanged = false; // a margin note added, moved or deleted (see below)
-  const anyChanges = () => notesChanged || overrides.size > 0 || (title?.textContent ?? '') !== titleText
+  const anyChanges = () => notesChanged || overrides.size > 0 || !!prose.querySelector('.le-pasted') || (title?.textContent ?? '') !== titleText
     || [...snapshot].some(([k, html]) => groupHtml(k, walkUnits(prose)) !== html);
 
   // A chip on blocks that aren't edited as they look.
@@ -454,7 +503,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   prose.addEventListener('mouseover', (e) => {
     if (!(e.target instanceof Element)) return;
     const u = e.target.closest<HTMLElement>('[data-le-kind="markdown"], [data-le-kind="fixed"], [data-le-kind="figure"]');
-    if (!u || !prose.contains(u)) return;
+    if (!u || !prose.contains(u) || u.classList.contains('le-pasted')) return; // pasted Markdown shows as written already
     clearTimeout(hideTimer);
     chipFor = u;
     const fixed = u.dataset.leKind === 'fixed';
@@ -761,6 +810,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   const onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && ourUndo.length) { e.preventDefault(); undoOurs(); return; }
     if (e.key === 'Enter' && singleLine(e.target)) {
       e.preventDefault();
       const li = e.target instanceof Element ? e.target.closest<HTMLElement>('.footnotes li') : null;
@@ -790,12 +840,347 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   };
   prose.addEventListener('keydown', onKey);
   title?.addEventListener('keydown', onKey);
-  // Paste plain text only; a blank line in it starts a new paragraph.
+  // Undo from the Edit menu, when the last change was a cut or paste of ours.
+  prose.addEventListener('beforeinput', (e) => {
+    if (e.inputType !== 'historyUndo' || !ourUndo.length || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    e.preventDefault();
+    undoOurs();
+  });
+
+  // ── Copy, cut and paste ──
+  // A selection across blocks, or of a whole block, is copied as the Markdown
+  // it came from: each block as written in the file unless it was edited here
+  // (then rebuilt, as save() does), margin notes as their [^margin: …] lines,
+  // figures as ::figure[…], with a blank line between blocks. The first or
+  // last block, if only part of it is selected, gives the Markdown of that
+  // part. Notes go with the block they sit beside: all of them when it's
+  // taken whole, and a note written inside a paragraph's Markdown only then.
+  // Cut then takes the selection off the page itself, and save() deletes the
+  // lines of the blocks that went.
+  //
+  // Pasting that Markdown, or plain text that reads as Markdown blocks, puts
+  // each block in as a unit of its own (shown as written until the save
+  // renders it), splitting the paragraph at the cursor. A few words inside one
+  // paragraph copy as their inline Markdown (*italic*, $maths$, links,
+  // footnotes) if plain text would lose something, and paste as typed text.
+  interface Pick { u: HTMLElement; whole: boolean; inner: Range }
+  const kindOfUnit = (u: HTMLElement) => (u.dataset.leKind ?? 'text') as Kind;
+  const isPara = (u: HTMLElement) => /^(P|H[1-6])$/.test(u.tagName);
+  const contentsOf = (n: Node) => { const r = document.createRange(); r.selectNodeContents(n); return r; };
+  /** Nothing in it but white space. */
+  const blank = (n: Element | DocumentFragment) => !(n.textContent ?? '').trim() && !n.querySelector('.math, sup, img, svg, figure');
+  /**
+   * A margin note on its own line that was matched to the block it sits
+   * beside, not to its line (a link or formula early in it can do that): the
+   * notes of a block beyond those written inside its Markdown. Its line can't
+   * be found to delete, so it can be copied (rebuilt from the page) but not cut.
+   */
+  const stray = (u: HTMLElement) => {
+    if (!u.closest('.margin-notes') || u.dataset.leSrc === undefined || movable(u)) return false;
+    const k = u.dataset.leSrc;
+    const mine = [...u.parentElement!.children].filter((n) => (n as HTMLElement).dataset.leSrc === k);
+    return mine.indexOf(u) >= scanNotes(original(Number(k))).filter((n) => n.kind === 'margin').length;
+  };
+  /** A margin note written inside its paragraph's Markdown. */
+  const inlineNote = (u: HTMLElement) => !!u.closest('.margin-notes') && !movable(u) && !stray(u);
+
+  /** The units a selection takes in, in page order, each whole or in part. */
+  function pick(r: Range): Pick[] {
+    const out: Pick[] = [];
+    for (const u of walkUnits(prose)) {
+      if (u.matches('section.footnotes') || !r.intersectsNode(u)) continue;
+      const inner = contentsOf(u);
+      const from = r.comparePoint(u, 0) < 0, to = r.comparePoint(u, u.childNodes.length) > 0; // the selection starts or ends inside it
+      if (from) inner.setStart(r.startContainer, r.startOffset);
+      if (to) inner.setEnd(r.endContainer, r.endOffset);
+      const head = contentsOf(u), tail = contentsOf(u);
+      head.setEnd(inner.startContainer, inner.startOffset);
+      tail.setStart(inner.endContainer, inner.endOffset);
+      const whole = (!from || blank(head.cloneContents())) && (!to || blank(tail.cloneContents()));
+      if (!whole && blank(inner.cloneContents())) continue; // touched only at its edge
+      out.push({ u, whole, inner });
+    }
+    return out;
+  }
+  /** The picks as blocks: only text is taken in part, and notes go with the block they sit beside. */
+  function asBlocks(raw: Pick[]): Pick[] {
+    const got = new Map(raw.map((p) => [p.u, { ...p, whole: p.whole || kindOfUnit(p.u) !== 'text' }]));
+    for (const p of [...got.values()]) {
+      if (!p.whole || p.u.closest('.margin-notes')) continue;
+      for (const n of asideFor(p.u, false)?.querySelectorAll<HTMLElement>(':scope > p') ?? []) {
+        if (!got.has(n)) got.set(n, { u: n, whole: true, inner: contentsOf(n) });
+      }
+    }
+    for (const u of [...got.keys()]) if (inlineNote(u) && !got.get(hostOf(u)!)?.whole) got.delete(u);
+    return walkUnits(prose).filter((u) => got.has(u)).map((u) => got.get(u)!);
+  }
+  /** Why the picks can't be cut (save() couldn't find a line to delete), or ''. */
+  const cantCut = (picks: Pick[]) => {
+    const u = picks.find((p) => p.u.dataset.leKind === 'fixed' || stray(p.u))?.u;
+    return u ? `can't cut “${(u.textContent ?? '').trim().slice(0, 32)}…”: it isn't matched to its Markdown (use Side by side or Edit)` : '';
+  };
+
+  /** A unit's Markdown, as save() would write it: as in the file unless edited here. */
+  function unitMarkdown(u: HTMLElement, done: Set<number>): string {
+    if (u.dataset.leMd !== undefined) return u.dataset.leMd;
+    const kind = kindOfUnit(u);
+    const rebuilt = () => toMarkdown(u, kind === 'markdown' || kind === 'fixed' ? 'text' : kind, footnoteMarkdown);
+    if (u.dataset.leSrc === undefined) return rebuilt();
+    if (stray(u)) return toMarkdown(u, 'note');
+    const k = Number(u.dataset.leSrc);
+    if (done.has(k) && kind !== 'text') return ''; // a note written inside its paragraph came with the paragraph
+    if (overrides.has(k)) { done.add(k); return overrides.get(k)!; }
+    const was = before.get(u);
+    if (was !== undefined && (kind === 'markdown' || was === own(u))) {
+      done.add(k);
+      return kind === 'text' ? withEditedNotes(u, original(k)) : original(k);
+    }
+    return keepTypography(original(k), rebuilt());
+  }
+  /** The Markdown of part of a text block: as a block of the same kind, or (asLine) only its text. */
+  function partMarkdown(u: HTMLElement, inner: Range, asLine = false): string {
+    const tmp = document.createElement(u.tagName);
+    tmp.append(inner.cloneContents());
+    if (u.tagName === 'OL') {
+      const first = [...u.children].findIndex((li) => inner.intersectsNode(li));
+      tmp.setAttribute('start', String(Number(u.getAttribute('start') ?? 1) + Math.max(0, first)));
+    }
+    // Footnote markers in the copy keep the Markdown of the ones they were copied from.
+    const mine = [...u.querySelectorAll('a[data-footnote-ref]')].filter((a) => inner.intersectsNode(a)).map((a) => a.parentElement!);
+    const copies = [...tmp.querySelectorAll('a[data-footnote-ref]')].map((a) => a.parentElement!);
+    const sup: SupFn = (s) => { const m = mine[copies.indexOf(s)]; return m ? footnoteMarkdown(m) : ''; };
+    const md = asLine ? line(tmp, sup) : toMarkdown(tmp, 'text', sup);
+    return u.dataset.leSrc !== undefined ? keepTypography(original(Number(u.dataset.leSrc)), md) : md;
+  }
+  function blocksMarkdown(picks: Pick[]) {
+    const done = new Set<number>();
+    return picks.map((p) => (p.whole ? unitMarkdown(p.u, done) : partMarkdown(p.u, p.inner))).filter(Boolean).join('\n\n');
+  }
+  /** The selection as HTML, for pasting into other programs. */
+  function clipHtml(r: Range) {
+    const box = el('div');
+    box.append(r.cloneContents());
+    for (const n of box.querySelectorAll('.le-x')) n.remove();
+    for (const n of box.querySelectorAll('[contenteditable]')) n.removeAttribute('contenteditable');
+    return box.innerHTML;
+  }
+
+  /**
+   * The page as it is now, for undo: the body's list of blocks, plus all that's
+   * inside the blocks given to add() before they change. restore() puts back
+   * the very same nodes, so everything that remembers them (what each block
+   * looked like, its footnotes' Markdown) still holds.
+   */
+  function keep() {
+    const kids = new Map<Node, Node[]>([[prose, [...prose.childNodes]]]);
+    const texts = new Map<Node, string>();
+    const sel = getSelection();
+    const at = sel?.anchorNode && sel.focusNode ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset] as const : null;
+    const was = { overrides: new Map(overrides), boxes: new Map(openBoxes), notesChanged, spot };
+    const add = (n: Node) => {
+      if (n.nodeType === Node.TEXT_NODE) { if (!texts.has(n)) texts.set(n, n.nodeValue ?? ''); return; }
+      if (!(n instanceof Element) || kids.has(n) || n.matches('svg, .math')) return; // drawings and formulas aren't changed inside
+      kids.set(n, [...n.childNodes]);
+      n.childNodes.forEach(add);
+    };
+    const restore = () => {
+      for (const [n, list] of kids) (n as Element).replaceChildren(...list);
+      for (const [n, v] of texts) if (n.nodeValue !== v) n.nodeValue = v;
+      overrides.clear(); was.overrides.forEach((v, k) => overrides.set(k, v));
+      openBoxes.clear(); was.boxes.forEach((v, k) => openBoxes.set(k, v));
+      notesChanged = was.notesChanged;
+      spot = was.spot;
+      renumber();
+      if (at) {
+        const host = (at[0] instanceof Element ? at[0] : at[0].parentElement)?.closest<HTMLElement>('[contenteditable="true"]') ?? prose;
+        host.focus({ preventScroll: true });
+        try { getSelection()?.setBaseAndExtent(at[0], at[1], at[2], at[3]); } catch {}
+      }
+    };
+    return { add, restore };
+  }
+  function undoOurs() {
+    ourUndo.pop()?.();
+    hideTools(); hideAdd(); chip.remove();
+    if (anyChanges()) changed(); else { dirty = false; setStatus('no changes', true); }
+  }
+
+  const caret = (node: Node, offset: number) => {
+    const host = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[contenteditable="true"]') ?? prose;
+    host.focus({ preventScroll: true });
+    getSelection()?.collapse(node, offset);
+  };
+  /** The cursor at the start of the first paragraph or heading from `ref` on; else at the end of the last one before it. */
+  function caretNear(ref: Element | null) {
+    const list = walkUnits(prose).filter((u) => isPara(u) && kindOfUnit(u) === 'text' && !u.closest('.margin-notes') && u.style.display !== 'none');
+    const next = ref ? list.find((u) => u === ref || !!(ref.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_FOLLOWING)) : undefined;
+    const target = next ?? list.filter((u) => !ref || !!(ref.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_PRECEDING)).at(-1);
+    if (!target) { prose.focus({ preventScroll: true }); return; }
+    const r = contentsOf(target);
+    r.collapse(!!next);
+    caret(r.startContainer, r.startOffset);
+  }
+  /**
+   * Takes the picks off the page: whole units go (with an aside they leave
+   * empty, or the whole wrapper when its block goes too), and text taken in
+   * part is trimmed. The paragraphs either side aren't joined.
+   */
+  function cutPicks(picks: Pick[]) {
+    const first = picks[0], last = picks.at(-1)!;
+    let next = topLevel(last.u).nextElementSibling;
+    while (next?.classList.contains('le-live-md')) next = next.nextElementSibling;
+    const wraps = new Set<HTMLElement>(), keys = new Set<number>();
+    for (const p of picks) {
+      if (!p.whole) { p.inner.deleteContents(); continue; }
+      const w = p.u.closest<HTMLElement>('.noted');
+      if (w) wraps.add(w);
+      if (p.u.dataset.leSrc !== undefined) keys.add(Number(p.u.dataset.leSrc));
+      p.u.remove();
+    }
+    for (const w of wraps) {
+      if (w.querySelector('.margin-notes p')) continue;
+      const host = [...w.children].find((c) => !c.matches('.margin-notes, .le-x'));
+      if (host) w.replaceWith(host); else w.remove();
+    }
+    // A block open as Markdown goes with its box, and what was typed there.
+    const left = new Set(walkUnits(prose).map((u) => u.dataset.leSrc));
+    for (const k of keys) if (!left.has(String(k)) && openBoxes.has(k)) { openBoxes.get(k)!.remove(); openBoxes.delete(k); overrides.delete(k); }
+    renumber();
+    hideTools(); hideAdd(); chip.remove();
+    // The cursor goes where the selection was. When whole blocks went, a paste
+    // before the cursor moves goes back exactly there, figures or not.
+    spot = null;
+    if (!first.whole) caret(first.inner.startContainer, first.inner.startOffset);
+    else if (!last.whole) caret(last.inner.startContainer, last.inner.startOffset);
+    else {
+      caretNear(next);
+      const sel = getSelection();
+      if (sel?.anchorNode) spot = { node: sel.anchorNode, offset: sel.anchorOffset, before: next };
+    }
+  }
+
+  function onClip(e: ClipboardEvent, cut: boolean) {
+    const sel = getSelection();
+    if (!e.clipboardData || !sel?.rangeCount || sel.isCollapsed || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    const r = sel.getRangeAt(0);
+    if (!prose.contains(r.startContainer) || !prose.contains(r.endContainer)) return;
+    const raw = pick(r);
+    if (!raw.length) return;
+    const data = e.clipboardData;
+    if (raw.length === 1 && !raw[0].whole) {
+      // A few words: their inline Markdown when plain text would lose
+      // something (and a cut is an ordinary delete); otherwise as the browser does it.
+      const { u, inner } = raw[0];
+      const kind = kindOfUnit(u);
+      if (!isPara(u) || (kind !== 'text' && kind !== 'note') || !inner.cloneContents().querySelector('em, i, strong, b, code, a, del, s, .math, sup')) return;
+      e.preventDefault();
+      data.setData('text/plain', partMarkdown(u, inner, true));
+      data.setData('text/html', clipHtml(r));
+      if (cut) document.execCommand('delete');
+      return;
+    }
+    e.preventDefault();
+    const picks = asBlocks(raw);
+    const why = cut ? cantCut(picks) : '';
+    if (why) { setStatus(why); return; }
+    const md = blocksMarkdown(picks);
+    data.setData('text/plain', md);
+    data.setData(MD_TYPE, md);
+    data.setData('text/html', clipHtml(r));
+    if (!cut) return;
+    const rec = keep();
+    for (const p of picks) rec.add(topLevel(p.u));
+    cutPicks(picks);
+    changed();
+    ourUndo.push(rec.restore);
+  }
+  prose.addEventListener('copy', (e) => onClip(e, false));
+  prose.addEventListener('cut', (e) => onClip(e, true));
+
+  /**
+   * Markdown pasted as blocks at the cursor, each a unit of its own whose
+   * Markdown save() writes as it is (with the blocks before it, like a new
+   * paragraph). Inside a paragraph or heading, it's split there; at its start
+   * the blocks go before it, at its end after it (after its notes). Margin
+   * notes alone go after the block with the cursor, so they sit beside it.
+   */
+  function pasteBlocks(source: string) {
+    const parts = mdBlocks(source);
+    const sel = getSelection();
+    if (!parts.length || !sel?.rangeCount) return;
+    const rec = keep();
+    if (!sel.isCollapsed) {
+      const raw = pick(sel.getRangeAt(0));
+      const single = raw.length === 1 && !raw[0].whole;
+      const picks = single ? raw : asBlocks(raw);
+      if (single ? kindOfUnit(raw[0].u) === 'text' : picks.length && !cantCut(picks)) {
+        for (const p of picks) rec.add(topLevel(p.u));
+        cutPicks(picks);
+      } else sel.collapseToEnd();
+    }
+    const at = sel.getRangeAt(0);
+    const made = parts.map((md) => {
+      const d = el('div', { className: 'le-pasted', contentEditable: 'false', textContent: md });
+      d.dataset.leKind = 'markdown';
+      d.dataset.leMd = md;
+      return d;
+    });
+    const end = prose.querySelector(':scope > section.footnotes');
+    const putBefore = (ref: Node | null) => { for (const d of made) prose.insertBefore(d, ref ?? end); };
+    let rest: HTMLElement | null = null, emptied = false;
+    const u = walkUnits(prose).find((x) => x.contains(at.startContainer));
+    if (spot && sel.anchorNode === spot.node && sel.anchorOffset === spot.offset && (!spot.before || spot.before.parentElement === prose)) {
+      putBefore(spot.before);
+    } else if (!u || u.closest('.margin-notes')) {
+      // Between blocks, in the body itself.
+      let n: Node = at.startContainer;
+      while (n.parentNode && n.parentNode !== prose) n = n.parentNode;
+      putBefore(n === prose ? prose.childNodes[at.startOffset] ?? null : n.nextSibling);
+    } else {
+      const top = topLevel(u);
+      let last: Element = top; // after the block, its notes and its Markdown box
+      while (last.nextElementSibling?.classList.contains('le-live-md')) last = last.nextElementSibling;
+      const text = kindOfUnit(u) === 'text' && isPara(u);
+      const head = contentsOf(u), tail = contentsOf(u);
+      head.setEnd(at.startContainer, at.startOffset);
+      tail.setStart(at.startContainer, at.startOffset);
+      if (text && top === u && blank(u)) { u.replaceWith(...made); emptied = true; } // an empty paragraph: they take its place
+      else if (parts.every((p) => marginNoteBody(p) !== null)) last.after(...made);
+      else if (blank(head.cloneContents())) top.before(...made);
+      else if (!text || blank(tail.cloneContents())) last.after(...made);
+      else {
+        rec.add(top);
+        rest = document.createElement(u.tagName);
+        rest.append(tail.extractContents());
+        last.after(...made, rest);
+      }
+    }
+    // Straight after a note that wasn't matched to its line, save() would put the paste before that line, between a block and its notes.
+    const units = walkUnits(prose);
+    const above = units.slice(0, units.indexOf(made[0])).reverse().find((x) => !x.classList.contains('le-pasted'));
+    if (above && stray(above)) { rec.restore(); setStatus("can't paste here: the margin note above isn't matched to its Markdown (use Side by side or Edit)"); return; }
+    if (rest) caret(rest, 0);
+    else if (emptied) caretNear(made.at(-1)!);
+    spot = sel.anchorNode ? { node: sel.anchorNode, offset: sel.anchorOffset, before: made.at(-1)!.nextElementSibling } : null;
+    hideTools(); hideAdd(); chip.remove();
+    changed();
+    ourUndo.push(rec.restore);
+  }
+
+  // Paste: Markdown blocks as above; else plain text, a blank line in it starting a new paragraph.
   const onPaste = (e: ClipboardEvent) => {
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain') ?? '';
-    if (singleLine(e.target)) { document.execCommand('insertText', false, text.replace(/\s+/g, ' ')); return; }
+    const md = e.clipboardData?.getData(MD_TYPE) ?? '';
+    if (singleLine(e.target)) {
+      // A margin note copied whole pastes into a field as its text.
+      const one = md ? mdBlocks(md) : [];
+      const note = one.length === 1 ? marginNoteBody(one[0]) : null;
+      document.execCommand('insertText', false, (note ?? text).replace(/\s+/g, ' '));
+      return;
+    }
+    if (e.target instanceof Node && prose.contains(e.target) && (md || looksLikeBlocks(text))) { pasteBlocks(md || text); return; }
     text.split(/\n\s*\n/).forEach((chunk, i) => {
       if (i) document.execCommand('insertParagraph');
       document.execCommand('insertText', false, chunk.replace(/\s*\n\s*/g, ' '));
@@ -822,14 +1207,18 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       if (!groups.has(current)) groups.set(current, []);
       groups.get(current)!.push(u);
     }
-    if (leading.length && groups.size) groups.get([...groups.keys()][0])!.unshift(...leading);
+    // (With no block left on the page, a paste is all there is: it takes the first block's place.)
+    if (leading.length) {
+      const k = groups.size ? [...groups.keys()][0] : [...snapshot.keys()][0];
+      if (k !== undefined) groups.set(k, [...leading, ...(groups.get(k) ?? [])]);
+    }
 
     const edits: { start: number; end: number; text: string }[] = [];
     for (const [k, html] of snapshot) {
       let text = overrides.get(k);
       if (text !== undefined) {
-        // A block opened as Markdown is saved as typed there, followed by any note now beside it.
-        const added = (groups.get(k) ?? []).filter((u) => u.dataset.leSrc === undefined && u.closest('.margin-notes'))
+        // A block opened as Markdown is saved as typed there, followed by any note now beside it, and anything pasted after it.
+        const added = (groups.get(k) ?? []).filter((u) => u.dataset.leSrc === undefined && (u.dataset.leMd !== undefined || u.closest('.margin-notes')))
           .map((u) => u.dataset.leMd ?? toMarkdown(u, 'note', footnoteMarkdown)).filter(Boolean);
         if (added.length) text = [text, ...added].join('\n\n');
       } else {
