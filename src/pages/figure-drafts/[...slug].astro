@@ -142,7 +142,7 @@ if (latest) latest.latest = true;
             <div class="gut">{v.folder}</div>
             <div class="prose">
               <h3>{v.meta.title ?? v.folder}</h3>
-              {v.meta.summary && <p>{v.meta.summary}</p>}
+              {v.meta.summary && <p set:html={v.meta.summary} />}
               <p class="layout">
                 <button type="button" class="on" data-layout="reading">Desktop</button>
                 <button type="button" data-layout="phone">Phone</button>
