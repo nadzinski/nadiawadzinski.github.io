@@ -1,8 +1,8 @@
 // Local edit mode. Only active under `astro dev`: it adds a tiny file API to
 // the dev server and injects the editor script into pages. `astro build`
 // never runs these hooks' dev branches, so nothing here reaches the live site.
-import { readFile, writeFile, access, readdir, mkdir } from 'node:fs/promises';
-import { resolve, sep, relative } from 'node:path';
+import { readFile, writeFile, access, readdir, mkdir, unlink } from 'node:fs/promises';
+import { resolve, sep, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cropTool } from './crop.mjs';
 import { writePage, pageFor } from './write-page.mjs';
@@ -12,6 +12,57 @@ const CONTENT = resolve(ROOT, 'src/content');
 const WRITING = resolve(CONTENT, 'writing');
 // Local-only editor settings (gitignored via .astro/).
 const STATE = resolve(ROOT, '.astro/local-edit.json');
+
+// Earlier versions of each file, kept by every write through /__edit/file:
+// .astro/live-edit-backups/<path under src/content, without its extension>/<time>.<save|undo>.md
+// .astro/ is gitignored, and the drafts repository (scripts/drafts.sh) adds
+// only the draft paths it lists, so these copies (drafts' included) stay on
+// this machine. Astro never empties .astro/ (it deletes only data-store.json).
+const VERSIONS = resolve(ROOT, '.astro/live-edit-backups');
+const KEEP = 20;
+const VERSION_NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.(save|undo)\.mdx?$/;
+const versionsDir = (abs) => resolve(VERSIONS, relative(CONTENT, abs).replace(/\.mdx?$/, ''));
+/** When a version was kept, from its name. */
+const keptAt = (name) => name.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)/, 'T$1:$2:$3');
+
+/** A file's kept versions, oldest first. */
+async function versions(abs) {
+  const names = await readdir(versionsDir(abs)).catch(() => []);
+  return names.filter((n) => VERSION_NAME.test(n) && n.endsWith(extname(abs))).sort();
+}
+
+let lastKept = 0;
+/**
+ * Before a write: keep the file as it is now ("save", or "undo" for what an
+ * undo replaces), and only the newest KEEP versions. A save that changes
+ * nothing keeps nothing.
+ */
+async function keepVersion(abs, next, kind) {
+  let now;
+  try { now = await readFile(abs, 'utf8'); } catch { return; } // nothing there yet
+  if (kind === 'save' && now === next) return;
+  const dir = versionsDir(abs);
+  await mkdir(dir, { recursive: true });
+  lastKept = Math.max(Date.now(), lastKept + 1); // names stay unique and in order
+  await writeFile(resolve(dir, `${new Date(lastKept).toISOString().replace(/:/g, '-')}.${kind}${extname(abs)}`), now, 'utf8');
+  const all = await versions(abs);
+  for (const old of all.slice(0, Math.max(0, all.length - KEEP))) await unlink(resolve(dir, old)).catch(() => {});
+}
+
+/**
+ * The version "Undo last save" puts back: the one kept by the latest save
+ * not yet undone. Saves and undos pair up like brackets: going back from the
+ * newest, each undo passes over one save.
+ */
+async function undoTarget(abs) {
+  let skip = 0;
+  for (const name of (await versions(abs)).reverse()) {
+    if (name.includes('.undo.')) skip++;
+    else if (skip) skip--;
+    else return name;
+  }
+  return null;
+}
 
 /** Resolve a repo-relative path, allowing only .md/.mdx files under src/content. */
 function safePath(p) {
@@ -65,9 +116,26 @@ export default function editMode() {
             if (url.pathname === '/file') {
               const abs = safePath(url.searchParams.get('path'));
               if (!abs) return send(res, 400, 'path must be a .md/.mdx file under src/content');
+              // ?versions: how many versions are kept, and the one "Undo last save" would put back.
+              if (req.method === 'GET' && url.searchParams.has('versions')) {
+                const undo = await undoTarget(abs);
+                return send(res, 200, { kept: (await versions(abs)).length, undo: undo && { name: undo, at: keptAt(undo) } });
+              }
               if (req.method === 'GET') return send(res, 200, await readFile(abs, 'utf8'));
               if (req.method === 'PUT') {
-                await writeFile(abs, await readBody(req), 'utf8');
+                // ?restore=<name>: undo the last save, putting back the version it named (keeping what it replaces).
+                const restore = url.searchParams.get('restore');
+                if (restore !== null) {
+                  if (restore !== await undoTarget(abs)) return send(res, 409, 'that is no longer the version before the last save: reload the page and try again');
+                  const body = await readFile(resolve(versionsDir(abs), restore), 'utf8');
+                  await keepVersion(abs, body, 'undo');
+                  await writeFile(abs, body, 'utf8');
+                  logger.info(`undid the last save of ${relative(ROOT, abs)}: back to the version kept at ${keptAt(restore)}`);
+                  return send(res, 200, { ok: true });
+                }
+                const body = await readBody(req);
+                await keepVersion(abs, body, 'save');
+                await writeFile(abs, body, 'utf8');
                 logger.info(`saved ${relative(ROOT, abs)}`);
                 return send(res, 200, { ok: true });
               }

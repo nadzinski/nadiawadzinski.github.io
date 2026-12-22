@@ -21,8 +21,15 @@
 // Copying or cutting across blocks (or a whole block) puts their Markdown on
 // the clipboard, margin notes and figures included, and pasting it back puts
 // the blocks in as Markdown; see "Copy, cut and paste" below.
+//
+// Safeguards: a selection that runs into a margin note stops short of it
+// before typing, deleting or cutting (see "Margin notes and stray
+// selections"); before writing, save() asks about any note the file would
+// lose, and won't write a footnote standing on its own line; and the dev
+// server keeps the file's earlier versions, so "Undo last save" can put the
+// last one back (see undoLastSave()).
 
-import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, type SourceBlock } from './blocks';
+import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, squash, notesIn, loneFootnote, firstWords, type SourceBlock, type Note } from './blocks';
 import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
 
 const H = { 'x-local-edit': '1' };
@@ -67,7 +74,7 @@ const css = `
   padding: 6px 6px 6px 12px; border-radius: 3px; box-shadow: 0 2px 12px rgb(0 0 0 / .1); }
 .le-live-bar > * { flex: none; white-space: nowrap; }
 .le-live-bar b { color: var(--c-ink); font-weight: 500; }
-.le-live-bar .st { color: var(--c-str); white-space: nowrap; }
+.le-live-bar .st { color: var(--c-str); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .le-live-bar .st.ok { color: var(--c-mute); }
 .le-live .math[contenteditable="false"] { cursor: pointer; border-radius: 2px; }
 .le-live .math[contenteditable="false"]:hover { background: var(--c-fig); box-shadow: 0 0 0 2px var(--c-fig); }
@@ -192,6 +199,8 @@ function toMarkdown(u: HTMLElement, kind: Kind, sup?: SupFn): string {
 // ── Markdown on the clipboard ─────────────────────────────────────────────
 /** Blocks copied in live edit, as Markdown. The same text goes on the clipboard as plain text too. */
 const MD_TYPE = 'text/x-live-edit-markdown';
+/** Words copied from inside a paragraph, as inline Markdown: pasted back as text in the line, whatever they start with. */
+const INLINE_TYPE = 'text/x-live-edit-inline';
 
 /** Markdown split at its blank lines into blocks, each as written (a fenced code block stays whole). */
 function mdBlocks(md: string): string[] {
@@ -218,8 +227,12 @@ function marginNoteBody(md: string) {
   const n = scanNotes(md);
   return n.length === 1 && n[0].kind === 'margin' && n[0].start === 0 && n[0].end === md.trimEnd().length ? n[0].body : null;
 }
-/** A line that starts a Markdown block: a heading, list item, quote, margin note or footnote line, figure, code fence or display formula. */
-const BLOCK_LINE = /^(?:\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)|\[\^(?:margin|footnote):|::figure\[|\s*(?:```|~~~|\$\$))/i;
+/**
+ * A line that starts a Markdown block: a heading, list item, quote, margin
+ * note, figure, code fence or display formula. Not a footnote: one is always
+ * written inside its paragraph, and on a line of its own shows only its number.
+ */
+const BLOCK_LINE = /^(?:\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)|\[\^margin:|::figure\[|\s*(?:```|~~~|\$\$))/i;
 const looksLikeBlocks = (text: string) => text.split(/\r?\n/).some((l) => BLOCK_LINE.test(l));
 
 // ── Cursor position, kept across the reload after a save ──────────────────
@@ -302,6 +315,31 @@ export function resumeLive() {
   }, KEEP_NOTE);
 }
 
+/**
+ * "Undo last save" (live edit's bar, and the dock): after a confirm, put the
+ * file back as it was before its last save. The dev server keeps a version of
+ * the file before every write (src/editor/integration.mjs) and does the
+ * putting back, keeping the version it replaces too; a second undo goes back
+ * one save further. As after a save, the dev server then reloads the page.
+ * `beforeWrite` runs once the undo is confirmed, just before the file changes.
+ * Returns what to tell the writer if nothing was written, or '' once it was.
+ */
+export async function undoLastSave(path: string, { unsaved = false, beforeWrite }: { unsaved?: boolean; beforeWrite?: () => void } = {}) {
+  const file = `/__edit/file?path=${encodeURIComponent(path)}`;
+  const r = await fetch(`${file}&versions`, { headers: H });
+  if (!r.ok) return `error: ${await r.text()}`;
+  const { undo } = (await r.json()) as { undo: { name: string; at: string } | null };
+  if (!undo) return 'no earlier save to undo';
+  const when = new Date(undo.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  if (!confirm(`Undo the last save of ${path.split('/').pop()} (${when})?\n\nThe file goes back to how it was before that save. The version there now is kept as a backup.`
+    + (unsaved ? '\n\nYour unsaved changes on this page will be lost.' : ''))) return 'not undone';
+  beforeWrite?.();
+  const w = await fetch(`${file}&restore=${encodeURIComponent(undo.name)}`, { method: 'PUT', headers: H });
+  if (!w.ok) return `error: ${await w.text()}`;
+  setTimeout(() => location.reload(), 2000); // the dev server reloads the page; this is a fallback
+  return '';
+}
+
 export async function enterLive(article: HTMLElement, resume?: Caret) {
   if (active) return;
   const path = article.dataset.editSrc!;
@@ -349,6 +387,34 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     return href.startsWith('#') ? prose.querySelector<HTMLElement>(`.footnotes li[id="${CSS.escape(href.slice(1))}"]`) : null;
   };
   const markerSource = new WeakMap<Element, { source: string; inline: boolean }>();
+
+  // The file's notes, for the check before saving (see lostNotes()): each
+  // margin note and footnote, with the element that shows it where there's
+  // one to follow (a margin note's paragraph, a footnote's marker).
+  interface FileNote { kind: Note['kind']; body: string; k: number; el: Element | null }
+  const fileNotes: FileNote[] = [];
+  blocks.forEach((_, k) => { for (const n of scanNotes(original(k))) fileNotes.push({ kind: n.kind, body: n.body, k, el: null }); });
+  /** The j-th margin note (or footnote) of block k is shown by el. */
+  const shownBy = (k: number, margin: boolean, j: number, el: Element) => {
+    const n = fileNotes.filter((f) => f.k === k && (f.kind === 'margin') === margin)[j];
+    if (n && !n.el) n.el = el;
+  };
+  units.forEach((u) => {
+    if (!u.closest('.margin-notes') || u.dataset.leSrc === undefined) return;
+    const k = Number(u.dataset.leSrc);
+    // A note on its own line, or one written inside the paragraph it sits beside.
+    const mine = [...u.parentElement!.children].filter((n) => (n as HTMLElement).dataset.leSrc === u.dataset.leSrc);
+    shownBy(k, true, blocks[k].kind === 'margin' ? 0 : mine.indexOf(u), u);
+  });
+  /** Notes of the file taken out on purpose: by a note's × or Backspace in it when empty, or with their whole block in a cut. */
+  const meant = new Set<FileNote>();
+  /** The notes shown by u or inside it go on purpose; with `block`, so do the rest of its block's (those not followed to an element). */
+  const goneOnPurpose = (u: HTMLElement, block = false) => {
+    for (const n of fileNotes) {
+      if (n.el ? n.el === u || u.contains(n.el) : block && String(n.k) === u.dataset.leSrc) meant.add(n);
+    }
+  };
+
   units.forEach((u, i) => {
     if (u.dataset.leKind !== 'text') return;
     const md = original(idx[i]);
@@ -357,6 +423,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       const n = found[j];
       if (!n || !a.parentElement) return;
       markerSource.set(a.parentElement, { source: md.slice(n.start, n.end), inline: n.kind === 'footnote' });
+      shownBy(idx[i], false, j, a.parentElement);
       const text = n.kind === 'footnote' ? noteFor(a)?.querySelector('p') : null;
       if (text) text.contentEditable = 'true';
     });
@@ -430,33 +497,56 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   const keys = el('span', { textContent: '⌘B bold · ⌘I italic · ⌘K link · ⌘E code' });
   const noteBtn = el('button', { className: 'le-b', type: 'button', textContent: 'Footnote', title: 'Add a footnote at the cursor (⌘⇧F)' });
   const marginBtn = el('button', { className: 'le-b', type: 'button', textContent: 'Margin note', title: 'Add a margin note beside the paragraph or figure with the cursor (⌘⇧M)' });
+  const undoSaveBtn = el('button', { className: 'le-b', type: 'button', textContent: 'Undo last save', title: 'Put the file back as it was before its last save (the dev server keeps its last 20 versions)' });
   const bar = el('div', { className: 'le-live-bar le-x',
     title: '⌘B bold · ⌘I italic · ⌘K link · ⌘E code · ⌘⇧F footnote · ⌘⇧M margin note. Text goes into the Markdown as typed, so *stars* and [links](…) work too. Blocks with a dashed outline open as Markdown. Hover a paragraph or figure for “+ note”, and a margin note for ↑ ↓ ×.' },
-    el('b', { textContent: 'Live edit' }), tag, status, keys, noteBtn, marginBtn, saveBtn, doneBtn);
+    el('b', { textContent: 'Live edit' }), tag, status, keys, noteBtn, marginBtn, undoSaveBtn, saveBtn, doneBtn);
   document.body.append(bar);
   // Bottom left, stopping short of the editor's dock in the bottom-right
-  // corner. When it's short of room it drops the label, then the key hints.
+  // corner. When it's short of room it drops the label, then the key hints,
+  // shortens "Undo last save", and then takes two lines. A long message is
+  // cut short (all of it shows on hover).
   const fitBar = () => {
     const dock = document.querySelector('.le-dock');
     bar.style.maxWidth = `${Math.max(240, (dock ? dock.getBoundingClientRect().left : innerWidth) - 28)}px`;
+    // Short of room: the last button runs past the bar's padding (scrollWidth misses a small overrun).
+    const over = () => {
+      const cs = getComputedStyle(bar);
+      return doneBtn.getBoundingClientRect().right > bar.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth) + 0.5;
+    };
+    status.style.flex = 'none';
+    bar.style.removeProperty('flex-wrap');
+    undoSaveBtn.textContent = 'Undo last save';
     for (const n of [tag, keys]) n.style.removeProperty('display');
-    for (const n of [tag, keys]) if (bar.scrollWidth > bar.clientWidth) n.style.display = 'none';
+    for (const n of [tag, keys]) if (over()) n.style.display = 'none';
+    if (over()) undoSaveBtn.textContent = 'Undo save';
+    if (over()) bar.style.flexWrap = 'wrap'; // two lines, rather than running under the dock
+    status.style.removeProperty('flex');
   };
   fitBar();
+  document.fonts.ready.then(fitBar); // measured again in the bar's own font
   addEventListener('resize', fitBar);
   // The dock can change width while live edit is on (its Live edit button now reads "Live edit: on").
   const dockEl = document.querySelector('.le-dock');
   if (dockEl) new ResizeObserver(fitBar).observe(dockEl);
 
   let dirty = false;
-  const setStatus = (text: string, ok = false) => { status.textContent = text; status.classList.toggle('ok', ok); };
+  const setStatus = (text: string, ok = false) => {
+    status.classList.toggle('ok', ok);
+    if (status.textContent === text) return;
+    status.textContent = status.title = text;
+    fitBar();
+  };
+  // A message that typing doesn't replace with "unsaved" straight away.
+  let holdUntil = 0;
+  const hint = (text: string) => { setStatus(text); holdUntil = Date.now() + 5000; };
   // Cut and paste change the page themselves, so the browser's undo doesn't
   // know about them: ⌘Z undoes them here (see keep()), but only while nothing
   // else has changed since. `spot` is where a paste goes if the cursor hasn't
   // moved since the last cut or paste.
   const ourUndo: (() => void)[] = [];
   let spot: { node: Node; offset: number; before: Element | null } | null = null;
-  const changed = () => { dirty = true; setStatus('unsaved'); };
+  const changed = () => { dirty = true; if (Date.now() >= holdUntil) setStatus('unsaved'); };
   const touch = () => { ourUndo.length = 0; spot = null; changed(); };
   addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 
@@ -622,6 +712,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     if ((note.textContent ?? '').trim() && !confirm('Delete this margin note?')) return;
     const from = note.parentElement as HTMLElement;
     hideAdd();
+    goneOnPurpose(note);
     note.remove();
     tidy(from);
     hideTools();
@@ -803,6 +894,98 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     else if (back) { e.preventDefault(); const li = back.closest('li'); if (li) toMarker(li); }
   });
 
+  // ── Margin notes and stray selections ──
+  // A block's notes sit in an aside that isn't editable itself (each note in
+  // it is), so typing over, deleting or cutting a selection that runs from
+  // the block into one of its notes would take the whole aside, notes and
+  // all. Such a selection is first cut short at the end of the block's own
+  // text (its caption, for a figure), or, if it started in a note, at the end
+  // of that note. A selection inside one note is left alone, and so is a cut
+  // that takes the note's block whole: that takes the block's notes with it,
+  // as before. Otherwise a note goes only by its × or by Backspace when it's
+  // empty.
+  const elOf = (n: Node) => (n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement);
+  const CLAMPED = 'margin note kept: the selection stopped at the end of the paragraph';
+  /**
+   * Cuts the selection short of any margin note it runs into, as above;
+   * `cut`: unless it takes the note's block whole. Returns what to tell the
+   * writer if the selection changed, else ''.
+   */
+  function clampToNotes(cut: boolean): string {
+    const sel = getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) return '';
+    const r = sel.getRangeAt(0);
+    if (!prose.contains(r.commonAncestorContainer)) return '';
+    const from = elOf(r.startContainer)?.closest<HTMLElement>('.margin-notes p') ?? null;
+    if (from && from === elOf(r.endContainer)?.closest('.margin-notes p')) return ''; // inside one note
+    const aside = [...prose.querySelectorAll<HTMLElement>('.margin-notes')].find((a) => r.intersectsNode(a));
+    if (!aside) return '';
+    let stop: Element | null = null, why = CLAMPED;
+    if (aside.contains(r.startContainer)) { stop = from; why = 'the selection stopped at the end of the margin note'; }
+    else {
+      const host = aside.parentElement?.classList.contains('noted') ? aside.parentElement.firstElementChild : null;
+      if (!host || host === aside) return '';
+      if (cut && pick(r).some((p) => p.u === host && p.whole)) return '';
+      const caption = elOf(r.startContainer)?.closest('figcaption');
+      stop = caption && host.contains(caption) ? caption : host;
+      if (cut) why += ' (to cut a block with its notes, select all of it)';
+    }
+    const start = r.startContainer, offset = r.startOffset; // focusing can replace the selection's range
+    const editing = elOf(start)?.closest<HTMLElement>('[contenteditable="true"]');
+    if (editing && document.activeElement !== editing) editing.focus({ preventScroll: true });
+    if (!stop) { sel.collapse(start, offset); return why; }
+    const end = contentsOf(stop);
+    end.collapse(false);
+    sel.setBaseAndExtent(start, offset, end.endContainer, end.endOffset);
+    return why;
+  }
+  /**
+   * With the cursor at the end of a block with notes (forward: Delete), or at
+   * the start of the block after one (Backspace), the browser would delete
+   * the notes' aside: what to tell the writer instead, else ''.
+   */
+  function besideNotes(forward: boolean): string {
+    const sel = getSelection();
+    if (!sel?.rangeCount || !sel.isCollapsed) return '';
+    const at = sel.getRangeAt(0);
+    const u = walkUnits(prose).find((x) => x.contains(at.startContainer));
+    if (!u || u.closest('.margin-notes')) return '';
+    const rest = contentsOf(u);
+    if (forward) rest.setStart(at.startContainer, at.startOffset); else rest.setEnd(at.startContainer, at.startOffset);
+    if (!blank(rest.cloneContents())) return '';
+    if (forward) return u.nextElementSibling?.matches('.margin-notes') ? 'margin note kept: Delete stops at the end of a paragraph with notes' : '';
+    const top = topLevel(u);
+    return (top === u || top.firstElementChild === u) && top.previousElementSibling?.matches('.noted')
+      ? 'margin note kept: Backspace stops at the start of a paragraph after notes' : '';
+  }
+  /** Part of the page that takes in some of a margin note's aside, and isn't inside one note. */
+  const reachesNotes = (r: StaticRange | Range) => {
+    const note = (n: Node) => elOf(n)?.closest('.margin-notes p');
+    if (note(r.startContainer) && note(r.startContainer) === note(r.endContainer)) return false;
+    const live = document.createRange();
+    try { live.setStart(r.startContainer, r.startOffset); live.setEnd(r.endContainer, r.endOffset); } catch { return false; }
+    return [...prose.querySelectorAll('.margin-notes')].some((a) => live.intersectsNode(a));
+  };
+  // Typing over or deleting a selection: what beforeinput would do, done again on the selection cut short.
+  prose.addEventListener('beforeinput', (e) => {
+    if (e.isComposing || !/^(insert|delete)/.test(e.inputType) || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    if (e.inputType.startsWith('delete') && getSelection()?.isCollapsed) {
+      // A delete from the cursor that would reach into a note's aside (keydown catches the usual ones).
+      if (e.getTargetRanges().some(reachesNotes)) { e.preventDefault(); hint('margin note kept: nothing deleted'); }
+      return;
+    }
+    const why = clampToNotes(false);
+    if (!why) return;
+    e.preventDefault();
+    const collapsed = getSelection()!.isCollapsed;
+    const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+    if (e.inputType === 'insertParagraph') document.execCommand('insertParagraph');
+    else if (e.inputType === 'insertLineBreak') document.execCommand('insertLineBreak');
+    else if (e.inputType.startsWith('insert') && text) document.execCommand('insertText', false, text);
+    else if (!collapsed) document.execCommand('delete');
+    hint(why);
+  });
+
   // ── Typing ──
   const singleLine = (t: EventTarget | null) => t instanceof Element && !!t.closest('figcaption, .margin-notes p, .footnotes p, h1');
   prose.addEventListener('input', () => { renumber(); touch(); });
@@ -819,6 +1002,13 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); addFootnote(); return; }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); addMarginNote(); return; }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      // A selection running into a margin note: delete only up to it (or nothing, if all of it was in the note).
+      const why = clampToNotes(false);
+      if (why) { if (getSelection()?.isCollapsed) e.preventDefault(); hint(why); return; }
+      const beside = besideNotes(e.key === 'Delete');
+      if (beside) { e.preventDefault(); hint(beside); return; }
+    }
     if (e.key === 'Backspace' && e.target instanceof Element) {
       const note = e.target.closest<HTMLElement>('.margin-notes p');
       if (note && !(note.textContent ?? '').length && movable(note)) { e.preventDefault(); deleteNote(note); return; }
@@ -860,9 +1050,11 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   //
   // Pasting that Markdown, or plain text that reads as Markdown blocks, puts
   // each block in as a unit of its own (shown as written until the save
-  // renders it), splitting the paragraph at the cursor. A few words inside one
-  // paragraph copy as their inline Markdown (*italic*, $maths$, links,
-  // footnotes) if plain text would lose something, and paste as typed text.
+  // renders it), splitting the paragraph at the cursor. Words inside one
+  // paragraph (or heading, note, list item) copy as their inline Markdown
+  // (*italic*, $maths$, links, footnotes), marked as inline (INLINE_TYPE), and
+  // paste back as typed text in the line, whatever they start with: a
+  // footnote marker cut and pasted stays a footnote inside its new paragraph.
   interface Pick { u: HTMLElement; whole: boolean; inner: Range }
   const kindOfUnit = (u: HTMLElement) => (u.dataset.leKind ?? 'text') as Kind;
   const isPara = (u: HTMLElement) => /^(P|H[1-6])$/.test(u.tagName);
@@ -976,7 +1168,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const texts = new Map<Node, string>();
     const sel = getSelection();
     const at = sel?.anchorNode && sel.focusNode ? [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset] as const : null;
-    const was = { overrides: new Map(overrides), boxes: new Map(openBoxes), notesChanged, spot };
+    const was = { overrides: new Map(overrides), boxes: new Map(openBoxes), notesChanged, spot, meant: new Set(meant) };
     const add = (n: Node) => {
       if (n.nodeType === Node.TEXT_NODE) { if (!texts.has(n)) texts.set(n, n.nodeValue ?? ''); return; }
       if (!(n instanceof Element) || kids.has(n) || n.matches('svg, .math')) return; // drawings and formulas aren't changed inside
@@ -990,6 +1182,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       openBoxes.clear(); was.boxes.forEach((v, k) => openBoxes.set(k, v));
       notesChanged = was.notesChanged;
       spot = was.spot;
+      meant.clear(); was.meant.forEach((n) => meant.add(n));
       renumber();
       if (at) {
         const host = (at[0] instanceof Element ? at[0] : at[0].parentElement)?.closest<HTMLElement>('[contenteditable="true"]') ?? prose;
@@ -1032,6 +1225,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const wraps = new Set<HTMLElement>(), keys = new Set<number>();
     for (const p of picks) {
       if (!p.whole) { p.inner.deleteContents(); continue; }
+      goneOnPurpose(p.u, true); // its notes go with it (see lostNotes())
       const w = p.u.closest<HTMLElement>('.noted');
       if (w) wraps.add(w);
       if (p.u.dataset.leSrc !== undefined) keys.add(Number(p.u.dataset.leSrc));
@@ -1059,22 +1253,36 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     }
   }
 
+  /** Part of a unit that is inside one line of it: the paragraph, heading or note itself, or one list item or quoted paragraph. */
+  const inOneLine = (u: HTMLElement, inner: Range) => {
+    if (isPara(u)) return true;
+    const line = elOf(inner.commonAncestorContainer)?.closest('li, p');
+    return !!line && line !== u && u.contains(line);
+  };
+
   function onClip(e: ClipboardEvent, cut: boolean) {
     const sel = getSelection();
     if (!e.clipboardData || !sel?.rangeCount || sel.isCollapsed || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    if (!prose.contains(sel.getRangeAt(0).startContainer) || !prose.contains(sel.getRangeAt(0).endContainer)) return;
+    // A cut running into a margin note stops short of it, unless it takes the note's block whole.
+    const clamped = cut ? clampToNotes(true) : '';
+    if (clamped) hint(clamped);
+    if (sel.isCollapsed) { e.preventDefault(); return; }
     const r = sel.getRangeAt(0);
-    if (!prose.contains(r.startContainer) || !prose.contains(r.endContainer)) return;
     const raw = pick(r);
     if (!raw.length) return;
     const data = e.clipboardData;
     if (raw.length === 1 && !raw[0].whole) {
-      // A few words: their inline Markdown when plain text would lose
-      // something (and a cut is an ordinary delete); otherwise as the browser does it.
+      // A few words: their inline Markdown, marked as inline, and a cut is an
+      // ordinary delete (which the browser can undo). In a block that isn't
+      // edited as it looks, or across list items, as the browser does it.
       const { u, inner } = raw[0];
       const kind = kindOfUnit(u);
-      if (!isPara(u) || (kind !== 'text' && kind !== 'note') || !inner.cloneContents().querySelector('em, i, strong, b, code, a, del, s, .math, sup')) return;
+      if ((kind !== 'text' && kind !== 'note') || !inOneLine(u, inner)) return;
       e.preventDefault();
-      data.setData('text/plain', partMarkdown(u, inner, true));
+      const md = partMarkdown(u, inner, true);
+      data.setData('text/plain', md);
+      data.setData(INLINE_TYPE, md);
       data.setData('text/html', clipHtml(r));
       if (cut) document.execCommand('delete');
       return;
@@ -1167,30 +1375,63 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     ourUndo.push(rec.restore);
   }
 
-  // Paste: Markdown blocks as above; else plain text, a blank line in it starting a new paragraph.
+  // Paste: Markdown blocks as above; words copied inside a paragraph as typed
+  // text; else plain text, a blank line in it starting a new paragraph.
   const onPaste = (e: ClipboardEvent) => {
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain') ?? '';
     const md = e.clipboardData?.getData(MD_TYPE) ?? '';
+    const words = md ? '' : e.clipboardData?.getData(INLINE_TYPE) ?? '';
+    const asBlocks = !singleLine(e.target) && e.target instanceof Node && prose.contains(e.target) && !!(md || (!words && looksLikeBlocks(text)));
+    // Over a selection running into a margin note: blocks replace it as a cut would; text is typed over it.
+    const clamped = clampToNotes(asBlocks);
     if (singleLine(e.target)) {
       // A margin note copied whole pastes into a field as its text.
       const one = md ? mdBlocks(md) : [];
       const note = one.length === 1 ? marginNoteBody(one[0]) : null;
       document.execCommand('insertText', false, (note ?? text).replace(/\s+/g, ' '));
-      return;
+    } else if (asBlocks) pasteBlocks(md || text);
+    else if (words) document.execCommand('insertText', false, words.replace(/\s*\n\s*/g, ' '));
+    else {
+      text.split(/\n\s*\n/).forEach((chunk, i) => {
+        if (i) document.execCommand('insertParagraph');
+        document.execCommand('insertText', false, chunk.replace(/\s*\n\s*/g, ' '));
+      });
     }
-    if (e.target instanceof Node && prose.contains(e.target) && (md || looksLikeBlocks(text))) { pasteBlocks(md || text); return; }
-    text.split(/\n\s*\n/).forEach((chunk, i) => {
-      if (i) document.execCommand('insertParagraph');
-      document.execCommand('insertText', false, chunk.replace(/\s*\n\s*/g, ' '));
-    });
+    if (clamped) hint(clamped);
   };
   prose.addEventListener('paste', onPaste);
   title?.addEventListener('paste', onPaste);
   prose.addEventListener('drop', (e) => e.preventDefault());
 
   // ── Saving ──
+  // Before writing, the Markdown is checked against the file as it was loaded.
+  const noteName = (n: { kind: Note['kind']; body: string }) =>
+    `${n.kind === 'margin' ? 'margin note' : 'footnote'} “${n.kind === 'ref' ? `[^${n.body}]` : firstWords(n.body)}”`;
+  /**
+   * The file's notes that `out` would lose without being asked to: each
+   * margin note and footnote that is no longer in it, unless it was taken out
+   * on purpose (`meant`) or is still on the page, edited there (its element
+   * shown, and not emptied).
+   */
+  function lostNotes(out: string): FileNote[] {
+    const key = (n: { kind: string; body: string }) => `${n.kind}:${squash(n.body) || n.body.trim()}`;
+    const left = new Map<string, number>();
+    for (const n of notesIn(out)) left.set(key(n), (left.get(key(n)) ?? 0) + 1);
+    const take = (n: FileNote) => { const c = left.get(key(n)) ?? 0; if (c) left.set(key(n), c - 1); return c > 0; };
+    const editedHere = (n: FileNote) => !!n.el && prose.contains(n.el) && n.el.getClientRects().length > 0
+      && (n.kind === 'margin' ? !!(n.el.textContent ?? '').trim() : !!footnoteMarkdown(n.el as HTMLElement));
+    const rest = fileNotes.filter((n) => { if (!editedHere(n)) return true; take(n); return false; });
+    return rest.filter((n) => !take(n) && !meant.has(n));
+  }
+  /** Footnotes that would stand on a line of their own (not counting any the file had already). */
+  function loneFootnotes(out: string): string[] {
+    const lone = (text: string) => sourceBlocks(text).map((b) => text.slice(b.start, b.end)).filter(loneFootnote);
+    const had = lone(source);
+    return lone(out).filter((md) => { const i = had.indexOf(md); if (i >= 0) had.splice(i, 1); return i < 0; });
+  }
+
   async function save() {
     // Stray text typed straight into the body becomes a paragraph.
     for (const n of [...prose.childNodes]) {
@@ -1260,6 +1501,18 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     }
     if (out === source) { dirty = false; setStatus('no changes', true); return; }
 
+    const lone = loneFootnotes(out);
+    if (lone.length) {
+      const which = lone.map((md) => noteName(scanNotes(md)[0])).join(', ');
+      setStatus(`not saved: ${which} would be a paragraph of its own, showing only its number. Undo (⌘Z), or put it inside a paragraph`);
+      return;
+    }
+    const lost = lostNotes(out);
+    if (lost.length && !confirm(`This save would remove: ${lost.map(noteName).join(', ')}. Save anyway?`)) {
+      setStatus('not saved');
+      return;
+    }
+
     saveBtn.disabled = true;
     setStatus('saving…');
     const caret = caretNow(walkUnits(prose), path);
@@ -1291,7 +1544,33 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     } finally { saveBtn.disabled = false; }
   }
 
+  // Both keep the cursor in the text: to come back to after the reload, and so
+  // that ⌘Z still undoes there when save() refuses.
+  saveBtn.addEventListener('mousedown', (e) => e.preventDefault());
   saveBtn.addEventListener('click', save);
+  undoSaveBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  undoSaveBtn.addEventListener('click', async () => {
+    undoSaveBtn.disabled = true;
+    const caret = caretNow(walkUnits(prose), path), wasDirty = dirty;
+    let wrote = false;
+    try {
+      const why = await undoLastSave(path, {
+        unsaved: dirty && anyChanges(),
+        // As save() does: come back into live edit after the reload, and don't hold the page.
+        beforeWrite: () => {
+          wrote = true;
+          sessionStorage.setItem(RESUME, JSON.stringify({ ...(caret ?? { path, unit: -1, offset: 0 }), at: Date.now() }));
+          dirty = false;
+        },
+      });
+      if (!why) { setStatus('last save undone, reloading…', true); return; }
+      if (wrote) { sessionStorage.removeItem(RESUME); dirty = wasDirty; }
+      setStatus(why, !why.startsWith('error'));
+    } catch (err) {
+      if (wrote) { sessionStorage.removeItem(RESUME); dirty = wasDirty; }
+      setStatus(`error: ${(err as Error).message}`);
+    } finally { undoSaveBtn.disabled = false; }
+  });
   doneBtn.addEventListener('click', () => {
     if (dirty && anyChanges() && !confirm('Discard unsaved changes?')) return;
     dirty = false;

@@ -3,7 +3,7 @@
 // its Markdown source. Saving writes the file; the dev server then reloads.
 
 import { TOPIC_NAMES } from '../lib/topics';
-import { enterLive, resumeLive } from './live';
+import { enterLive, resumeLive, undoLastSave } from './live';
 
 const HEADERS = { 'x-local-edit': '1' };
 
@@ -341,8 +341,21 @@ if (!inPhoneFrame) {
     new MutationObserver(paintLive).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     paintLive();
   }
+  // Undo the post's last save, from any of the editors (live edit's bar has its own, so this one hides then).
+  const undoBtn = post ? el('button', { className: 'le-b le-not-live', type: 'button', textContent: 'Undo last save',
+    title: 'Put this post back as it was before its last save (the dev server keeps its last 20 versions)' }) : null;
+  if (undoBtn && post) {
+    undoBtn.addEventListener('click', async () => {
+      undoBtn.disabled = true;
+      const why = await undoLastSave(post.dataset.editSrc!, { unsaved: !!document.querySelector('[data-le-open]') }).catch((e) => `error: ${e.message}`);
+      undoBtn.disabled = false;
+      if (why === 'not undone') return;
+      undoBtn.textContent = why || 'Undone, reloading…';
+      if (why) setTimeout(() => (undoBtn.textContent = 'Undo last save'), 3000);
+    });
+  }
   guidesBtn.addEventListener('click', () => setGuides(!guidesOn()));
-  document.body.append(el('div', { className: 'le-dock' }, el('span', { className: 'le-tag' }, 'local'), ...(liveBtn ? [liveBtn] : []), toggleBtn, samplesBtn, draftsBtn, newBtn, phoneBtn, guidesBtn, cropLink));
+  document.body.append(el('div', { className: 'le-dock' }, el('span', { className: 'le-tag' }, 'local'), ...(liveBtn ? [liveBtn] : []), toggleBtn, samplesBtn, draftsBtn, newBtn, ...(undoBtn ? [undoBtn] : []), phoneBtn, guidesBtn, cropLink));
   drawGuides();
   renderPhone();
   setEnabled(enabled);

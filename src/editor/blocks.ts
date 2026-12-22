@@ -52,6 +52,23 @@ export function withoutNotes(md: string) {
   return out;
 }
 
+/** True for a block that is only footnotes: on a line of its own, a footnote shows as a lone number. */
+export function loneFootnote(md: string) {
+  const notes = scanNotes(md);
+  return notes.length > 0 && notes.every((n) => n.kind === 'footnote') && !withoutNotes(md).trim();
+}
+
+/** Every note written in a Markdown file's body, block by block. */
+export function notesIn(text: string): Note[] {
+  return sourceBlocks(text).flatMap((b) => scanNotes(text.slice(b.start, b.end)));
+}
+
+/** The first few words of a note, to name it in a message. */
+export function firstWords(body: string, n = 5) {
+  const words = body.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim().split(/\s+/);
+  return words.slice(0, n).join(' ').replace(/[,.;:!?]+$/, '') + (words.length > n ? '…' : '');
+}
+
 /** Roughly the text a block renders to. */
 function plain(md: string) {
   return withMathText(withoutNotes(md)) // notes leave the paragraph; formulas become the text they show

@@ -108,6 +108,17 @@ of the file exactly as it was. The page reloads, and live edit carries on with
 the cursor where it was. **Done** leaves live edit. The code is in
 `src/editor/live.ts`; `src/editor/blocks.ts` matches the page's blocks to the file.
 
+Safeguards: a selection that runs from a paragraph into its margin note stops
+at the end of the paragraph before typing, deleting or cutting, so the note
+stays (a note goes with its × button, Backspace in the empty note, or a cut of
+its whole paragraph). Before writing, Save asks if a margin note or footnote
+would disappear any other way, and won't write a footnote on a line of its
+own. Every save through the dev server (Edit, Side by side and live edit)
+first keeps the file as it was in `.astro/live-edit-backups/`, the last 20
+versions per file (ignored by git, so drafts stay on this machine). **Undo last
+save**, in the live edit bar and the dock, puts the version from before the
+last save back; undo again to go back one more save.
+
 ### Figure drafts
 
 http://localhost:4321/figure-drafts/ shows draft figures from `figure-drafts/`,
