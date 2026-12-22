@@ -1055,6 +1055,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   // (*italic*, $maths$, links, footnotes), marked as inline (INLINE_TYPE), and
   // paste back as typed text in the line, whatever they start with: a
   // footnote marker cut and pasted stays a footnote inside its new paragraph.
+  // Words in a footnote at the bottom or in a figure's caption copy the same way.
   interface Pick { u: HTMLElement; whole: boolean; inner: Range }
   const kindOfUnit = (u: HTMLElement) => (u.dataset.leKind ?? 'text') as Kind;
   const isPara = (u: HTMLElement) => /^(P|H[1-6])$/.test(u.tagName);
@@ -1141,7 +1142,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const mine = [...u.querySelectorAll('a[data-footnote-ref]')].filter((a) => inner.intersectsNode(a)).map((a) => a.parentElement!);
     const copies = [...tmp.querySelectorAll('a[data-footnote-ref]')].map((a) => a.parentElement!);
     const sup: SupFn = (s) => { const m = mine[copies.indexOf(s)]; return m ? footnoteMarkdown(m) : ''; };
-    const md = asLine ? line(tmp, sup) : toMarkdown(tmp, 'text', sup);
+    const md = asLine ? inline(tmp, sup).replace(/[ \t]+/g, ' ') : toMarkdown(tmp, 'text', sup); // words keep the space at either end
     return u.dataset.leSrc !== undefined ? keepTypography(original(Number(u.dataset.leSrc)), md) : md;
   }
   function blocksMarkdown(picks: Pick[]) {
@@ -1260,6 +1261,18 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     return !!line && line !== u && u.contains(line);
   };
 
+  /** The footnote or caption a selection is inside: text edited in place, but not a unit of its own, so pick() can't give it. */
+  const fieldOf = (r: Range) =>
+    elOf(r.commonAncestorContainer)?.closest<HTMLElement>('.footnotes p[contenteditable="true"], figcaption[contenteditable="true"]') ?? null;
+  /** A selection of all of a link's words, widened to the link itself: the range is inside the <a>, so its contents alone are only the words. */
+  function withLink(r: Range): Range {
+    const a = elOf(r.commonAncestorContainer)?.closest('a:not([data-footnote-ref], [data-footnote-backref])');
+    if (!a || !prose.contains(a) || r.toString().trim() !== (a.textContent ?? '').trim()) return r;
+    const all = document.createRange();
+    all.selectNode(a);
+    return all;
+  }
+
   function onClip(e: ClipboardEvent, cut: boolean) {
     const sel = getSelection();
     if (!e.clipboardData || !sel?.rangeCount || sel.isCollapsed || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
@@ -1268,8 +1281,9 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const clamped = cut ? clampToNotes(true) : '';
     if (clamped) hint(clamped);
     if (sel.isCollapsed) { e.preventDefault(); return; }
-    const r = sel.getRangeAt(0);
-    const raw = pick(r);
+    const r = withLink(sel.getRangeAt(0));
+    const field = fieldOf(r);
+    const raw = field ? [{ u: field, whole: false, inner: r }] : pick(r);
     if (!raw.length) return;
     const data = e.clipboardData;
     if (raw.length === 1 && !raw[0].whole) {
@@ -1278,7 +1292,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       // edited as it looks, or across list items, as the browser does it.
       const { u, inner } = raw[0];
       const kind = kindOfUnit(u);
-      if ((kind !== 'text' && kind !== 'note') || !inOneLine(u, inner)) return;
+      if (!field && ((kind !== 'text' && kind !== 'note') || !inOneLine(u, inner))) return;
       e.preventDefault();
       const md = partMarkdown(u, inner, true);
       data.setData('text/plain', md);
