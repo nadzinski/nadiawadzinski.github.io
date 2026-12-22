@@ -75,7 +75,7 @@ p { margin: 0 0 1em; }
 /* One-line section links */
 nav.toc { padding: 14px 0 15px; border-bottom: 1px solid var(--c-rule); }
 .toc p { display: flex; flex-wrap: wrap; row-gap: 2px; margin: 0; font-family: var(--mono); font-size: 13px; line-height: 1.7; color: var(--c-mute); }
-.toc a { text-decoration: none; color: var(--c-ink); white-space: nowrap; }
+.toc a { text-decoration: none; color: var(--c-ink); }
 .toc a:hover { color: var(--c-accent); }
 .toc .sep { margin: 0 .55em; color: var(--c-mute); }
 
