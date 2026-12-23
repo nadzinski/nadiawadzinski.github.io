@@ -41,7 +41,7 @@
 // those keys are handled here (see "Beside blocks that aren't edited as they
 // look"), and settle() puts right anything of the kind that still happens.
 
-import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, squash, notesIn, loneFootnote, firstWords, listOf, listMarkdown, type SourceBlock, type Note } from './blocks';
+import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, squash, notesIn, loneFootnote, firstWords, listOf, listMarkdown, TAG, type SourceBlock, type Note } from './blocks';
 import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
 
 const H = { 'x-local-edit': '1' };
@@ -140,7 +140,7 @@ function walkUnits(prose: HTMLElement): HTMLElement[] {
 // ⌘⇧F (or the Footnote button) adds one at the cursor.
 
 // Markdown that a page block can be turned back into without losing anything.
-const UNSAFE = /\[\^|<[a-z!/]|!\[|\]\[|^\s*\[[^\]]+\]:\s|\\|^ {4}|^\s*\||^\s*(?:```|~~~)/im;
+const UNSAFE = new RegExp(String.raw`\[\^|<[!?]|<[a-z][a-z0-9+.-]*:[^\s<>]*>|<[^\s<>@]+@[^\s<>]+>|!\[|\]\[|^\s*\[[^\]]+\]:\s|\\(?!<)|^ {4}|^\s*\||^\s*(?:` + '```|~~~)|' + TAG.source, 'im');
 /** UNSAFE outside formulas: a formula's TeX (backslashes and all) comes back whole from its data-tex. */
 const unsafe = (md: string) => UNSAFE.test(md.replace(MATH, 'x'));
 const simpleList = (u: HTMLElement) =>
@@ -181,11 +181,19 @@ const around = (mark: string, s: string) => {
 };
 const codeSpan = (s: string) => (s.includes('`') ? '`` ' + s + ' ``' : '`' + s + '`');
 
+/**
+ * Text as typed, except that words in angle brackets which Markdown would take
+ * for a tag, and not show, are escaped: <add size here>, <table of sizes>.
+ * Real tags are left, so typing H<sub>2</sub>O works.
+ */
+const typed = (s: string) => s.replace(TAG, (all, name?: string, attributes = '') =>
+  (name && (/\s[^\s=]+(?=\s|$)/.test(attributes.replace(/\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g, '=')) || document.createElement(name) instanceof HTMLUnknownElement) ? `\\${all}` : all));
+
 /** `sup` turns a footnote marker, or the mark of a list item's margin note, back into its Markdown. */
 function inline(node: Node, sup?: SupFn): string {
   let out = '';
   for (const c of node.childNodes) {
-    if (c.nodeType === Node.TEXT_NODE) { out += (c.nodeValue ?? '').replace(/ /g, ' ').replace(/\s*\n\s*/g, ' '); continue; }
+    if (c.nodeType === Node.TEXT_NODE) { out += typed((c.nodeValue ?? '').replace(/\u00a0/g, ' ').replace(/\s*\n\s*/g, ' ')); continue; }
     if (!(c instanceof HTMLElement) || c.classList.contains('le-x') || c.hasAttribute('data-footnote-backref')) continue;
     switch (c.tagName) {
       case 'BR': out += c.nextSibling ? '\\\n' : ''; break; // a trailing <br> only holds an empty line open
@@ -1181,6 +1189,23 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     return true;
   }
   /**
+   * Backspace at the start of a heading after an empty paragraph, or Delete in
+   * that paragraph: the empty paragraph goes (the browser would put the
+   * heading's text in it, and lose the heading).
+   */
+  function dropEmptyAbove(forward: boolean): boolean {
+    const u = atEdge(forward), units = walkUnits(prose);
+    const [empty, head] = u && forward ? [u, units[units.indexOf(u) + 1]] : u ? [units[units.indexOf(u) - 1], u] : [];
+    if (!empty || !head || empty.tagName !== 'P' || !blank(empty) || kindOfUnit(empty) !== 'text' || !/^H[1-6]$/.test(head.tagName) || blank(head)
+      || empty.nextElementSibling !== topLevel(head)) return false;
+    const rec = keep();
+    deletedFrom(empty);
+    empty.remove();
+    caret(contentsOf(head).startContainer, 0);
+    didOurs(rec.restore);
+    return true;
+  }
+  /**
    * Enter at the start of a heading: an empty paragraph above it, with the
    * cursor in it (the browser would make another heading there). It's the way
    * to put a paragraph between a figure and the heading after it.
@@ -1373,7 +1398,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       // A delete from the cursor that would reach into a note's aside (keydown catches the usual ones).
       if (e.getTargetRanges().some(reachesNotes)) { e.preventDefault(); hint('margin note kept: nothing deleted'); return; }
       if (li && forward && noteNext(li)) { e.preventDefault(); hint('margin note kept: to delete it, delete its text'); return; }
-      if (dropHeading(forward)) { e.preventDefault(); return; }
+      if (dropEmptyAbove(forward) || dropHeading(forward)) { e.preventDefault(); return; }
       deleting(forward);
       return;
     }

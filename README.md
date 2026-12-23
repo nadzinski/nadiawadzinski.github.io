@@ -101,6 +101,8 @@ one at the cursor and takes you to it at the bottom of the post; Enter takes you
 back. Click a footnote's number to edit its text, which you can also do directly
 in the list at the bottom. Text goes into the Markdown as
 typed, so `*stars*` and `[links](…)` typed by hand work too once saved.
+Words in angle brackets that aren't an HTML tag, like `<add a number here>`, are
+saved so that they show on the page.
 Blocks that can't be turned back into Markdown without losing something (figures,
 code, a paragraph with a note inside it) get a dashed outline; clicking one opens
 its Markdown. ⌘S rewrites only the blocks you changed, leaving every other line
@@ -125,6 +127,9 @@ stays (a note goes with its × button, Backspace in the empty note, or a cut of
 its whole paragraph). Before writing, Save asks if a margin note or footnote
 would disappear any other way, and won't write a footnote on a line of its
 own.
+
+Backspace at the start of a heading with an empty paragraph above it (or Delete in
+that paragraph) removes the empty paragraph and leaves the heading alone.
 
 Backspace just after a figure, formula, code block or other block with a dashed
 outline (or Delete just before one) selects it, and a second press deletes it;

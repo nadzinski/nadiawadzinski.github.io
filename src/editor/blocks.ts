@@ -87,11 +87,15 @@ export function firstWords(body: string, n = 5) {
   return words.slice(0, n).join(' ').replace(/[,.;:!?]+$/, '') + (words.length > n ? '…' : '');
 }
 
+/** HTML in Markdown: a tag as Markdown reads one, or a comment. Not all that's in angle brackets is: <a guess?> shows as typed, and so does \\<this>. */
+export const TAG = /(?<!\\)(?:<\/?([a-z][a-z0-9-]*)((?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*)\s*\/?>|<!--[\s\S]*?-->)/gi;
+
 /** Roughly the text a block renders to. */
 export function plain(md: string) {
   return withMathText(withoutNotes(md)) // notes leave the paragraph; formulas become the text they show
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links and images: keep the text
-    .replace(/<[^>]+>/g, ' ')
+    .replace(TAG, ' ')
+    .replace(/\\</g, '<')
     .replace(/^\s{0,3}(?:#{1,6}(?:\s|$)|>\s?|(?:[-*+]|\d+[.)])(?:\s|$))/gm, '');
 }
 
