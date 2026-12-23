@@ -134,6 +134,18 @@ export default function editMode() {
                   return send(res, 200, { ok: true });
                 }
                 const body = await readBody(req);
+                // What the save would lose that wasn't deleted on purpose (check-save.ts). x-removed: the
+                // blocks live edit says were. Nothing is written until the writer says to with ?anyway.
+                if (!url.searchParams.has('anyway')) {
+                  const disk = await readFile(abs, 'utf8').catch(() => null);
+                  const removed = req.headers['x-removed'];
+                  const { wouldLose } = await server.ssrLoadModule('/src/editor/check-save.ts');
+                  const why = disk === null ? null : wouldLose(disk, body, removed === undefined ? undefined : new Set(removed.split(',').filter(Boolean).map(Number)));
+                  if (why) {
+                    logger.warn(`didn't save ${relative(ROOT, abs)}: ${why.replace(/\s*\n\s*/g, ' ')}`);
+                    return send(res, 422, why);
+                  }
+                }
                 await keepVersion(abs, body, 'save');
                 await writeFile(abs, body, 'utf8');
                 logger.info(`saved ${relative(ROOT, abs)}`);

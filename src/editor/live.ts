@@ -25,9 +25,17 @@
 // Safeguards: a selection that runs into a margin note stops short of it
 // before typing, deleting or cutting (see "Margin notes and stray
 // selections"); before writing, save() asks about any note the file would
-// lose, and won't write a footnote standing on its own line; and the dev
-// server keeps the file's earlier versions, so "Undo last save" can put the
-// last one back (see undoLastSave()).
+// lose, and won't write a footnote standing on its own line; the dev server
+// won't write a save that loses other blocks not deleted here, unless told to
+// (see writeFile() and check-save.ts); and it keeps the file's earlier
+// versions, so "Undo last save" can put the last one back (see undoLastSave()).
+//
+// The browser's own editing can't be trusted beside a block it can't edit (a
+// figure, a formula, code): Backspace after one would delete it unseen and
+// join what's around it, or leave the paragraph's text loose in the body,
+// where the next Enter moved the rest of the post inside one paragraph. So
+// those keys are handled here (see "Beside blocks that aren't edited as they
+// look"), and settle() puts right anything of the kind that still happens.
 
 import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, squash, notesIn, loneFootnote, firstWords, type SourceBlock, type Note } from './blocks';
 import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
@@ -52,6 +60,7 @@ const css = `
 .le-live .head h1[contenteditable] { outline: none; caret-color: var(--c-accent); }
 .le-live [data-le-kind="markdown"], .le-live [data-le-kind="fixed"] { outline: 1px dashed var(--c-rule); outline-offset: 6px; cursor: default; }
 .le-live [data-le-kind="markdown"]:hover, .le-live [data-le-kind="figure"]:hover { outline: 1px dashed var(--c-acclt); outline-offset: 6px; }
+.le-live [data-le-picked] { outline: 2px solid var(--c-accent) !important; outline-offset: 6px; }
 .le-live figcaption[contenteditable="true"], .le-live .margin-notes p[contenteditable="true"], .le-live .footnotes p[contenteditable="true"] { outline: none; caret-color: var(--c-accent); cursor: text; }
 .le-live .footnotes li:focus-within { outline: 1px solid var(--c-acclt); outline-offset: 5px; border-radius: 1px; }
 .le-live .footnotes p[contenteditable="true"]:empty::before { content: "Footnote text"; color: var(--c-mute); }
@@ -178,7 +187,8 @@ function inline(node: Node, sup?: SupFn): string {
   }
   return out;
 }
-const line = (n: Node, sup?: SupFn) => inline(n, sup).replace(/[ \t]+/g, ' ').trim();
+/** One line of text. Line breaks at its end (⇧Enter there) go: as Markdown they'd show a backslash. */
+const line = (n: Node, sup?: SupFn) => inline(n, sup).replace(/[ \t]+/g, ' ').replace(/(?:\\\n\s*)+$/, '').trim();
 
 function toMarkdown(u: HTMLElement, kind: Kind, sup?: SupFn): string {
   if (kind === 'figure') {
@@ -340,6 +350,23 @@ export async function undoLastSave(path: string, { unsaved = false, beforeWrite 
   return '';
 }
 
+/**
+ * Writes the file. If the dev server won't, because the save would lose
+ * something (422, saying what: see check-save.ts), asks whether to save
+ * anyway. `removed`: the source blocks deleted from on purpose, which live
+ * edit knows. Returns '' once written, else what to tell the writer.
+ */
+export async function writeFile(path: string, text: string, removed?: Iterable<number>): Promise<string> {
+  const headers: Record<string, string> = removed ? { ...H, 'x-removed': [...removed].join(',') } : H;
+  const put = (anyway = '') => fetch(`/__edit/file?path=${encodeURIComponent(path)}${anyway}`, { method: 'PUT', headers, body: text });
+  let r = await put();
+  if (r.status === 422) {
+    if (!confirm(`${await r.text()}\n\nSave anyway?`)) return 'not saved: the file is as it was, and your text is still here';
+    r = await put('&anyway');
+  }
+  return r.ok ? '' : `error: ${await r.text()}`;
+}
+
 export async function enterLive(article: HTMLElement, resume?: Caret) {
   if (active) return;
   const path = article.dataset.editSrc!;
@@ -369,7 +396,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const kind = kindOf(u, blocks[k], k >= 0 ? original(k) : '');
     u.dataset.leKind = kind;
     if (k >= 0) u.dataset.leSrc = String(k);
-    if (kind === 'text') return;
+    if (kind === 'text') { if (!u.hasChildNodes()) u.append(el('br')); return; } // an empty heading needs a line for the cursor
     u.contentEditable = kind === 'note' ? 'true' : 'false';
     if (kind === 'figure') { const cap = u.querySelector('figcaption'); if (cap) cap.contentEditable = 'true'; }
   });
@@ -408,8 +435,12 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   });
   /** Notes of the file taken out on purpose: by a note's × or Backspace in it when empty, or with their whole block in a cut. */
   const meant = new Set<FileNote>();
+  /** Source blocks deleted from, or opened as Markdown: any other that a save would lose, the dev server objects to (see writeFile()). */
+  const removed = new Set<number>();
+  const deletedFrom = (u: HTMLElement | null | undefined) => { if (u?.dataset.leSrc !== undefined) removed.add(Number(u.dataset.leSrc)); };
   /** The notes shown by u or inside it go on purpose; with `block`, so do the rest of its block's (those not followed to an element). */
   const goneOnPurpose = (u: HTMLElement, block = false) => {
+    deletedFrom(u);
     for (const n of fileNotes) {
       if (n.el ? n.el === u || u.contains(n.el) : block && String(n.k) === u.dataset.leSrc) meant.add(n);
     }
@@ -436,9 +467,10 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   // out, since adding a footnote renumbers the ones after it.
   // An empty style attribute is left out too: setting a style and removing it
   // again leaves one behind (browser tools and extensions do this), and it
-  // would make an untouched block look edited. A figure is compared by its
-  // caption, not its drawing, which isn't edited here: an interactive figure
-  // redraws itself as it is used, and may first draw after this snapshot.
+  // would make an untouched block look edited; so is the mark on a selected
+  // block. A figure is compared by its caption, not its drawing, which isn't
+  // edited here: an interactive figure redraws itself as it is used, and may
+  // first draw after this snapshot.
   const html = (e: Element) => {
     let n = e;
     if (e.matches('figure[data-figure]')) {
@@ -446,7 +478,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       const caption = e.querySelector('figcaption');
       if (caption) n.append(caption.cloneNode(true));
     }
-    return n.outerHTML.replace(/ style=""/g, '');
+    return n.outerHTML.replace(/ (?:style|data-le-picked)=""/g, '');
   };
   const own = (u: HTMLElement) => html(u).replace(/(<a [^>]*data-footnote-ref[^>]*>)[^<]*(<\/a>)/g, '$1$2');
   const withNotes = (u: HTMLElement) => own(u) + [...u.querySelectorAll('a[data-footnote-ref]')].map((a) => { const li = noteFor(a); return li ? html(li) : ''; }).join('');
@@ -540,14 +572,18 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   // A message that typing doesn't replace with "unsaved" straight away.
   let holdUntil = 0;
   const hint = (text: string) => { setStatus(text); holdUntil = Date.now() + 5000; };
-  // Cut and paste change the page themselves, so the browser's undo doesn't
-  // know about them: ⌘Z undoes them here (see keep()), but only while nothing
-  // else has changed since. `spot` is where a paste goes if the cursor hasn't
-  // moved since the last cut or paste.
-  const ourUndo: (() => void)[] = [];
+  // Cut and paste, and deleting a figure or the like, change the page
+  // themselves, so the browser's undo doesn't know about them: ⌘Z undoes them
+  // here (see keep()) when the page is as the last of them left it, so first
+  // the browser undoes whatever was typed since. `spot` is where a paste goes
+  // if the cursor hasn't moved since the last cut or paste.
+  const ourUndo: { restore: () => void; after: string }[] = [];
+  const looks = () => walkUnits(prose).map(html).join('');
+  const didOurs = (restore: () => void) => { changed(); ourUndo.push({ restore, after: looks() }); };
+  const oursIsNext = () => ourUndo.length > 0 && ourUndo.at(-1)!.after === looks();
   let spot: { node: Node; offset: number; before: Element | null } | null = null;
   const changed = () => { dirty = true; if (Date.now() >= holdUntil) setStatus('unsaved'); };
-  const touch = () => { ourUndo.length = 0; spot = null; changed(); };
+  const touch = () => { spot = null; changed(); };
   addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 
   // ── Markdown for blocks that can't be edited as they look ──
@@ -925,7 +961,8 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     else {
       const host = aside.parentElement?.classList.contains('noted') ? aside.parentElement.firstElementChild : null;
       if (!host || host === aside) return '';
-      if (cut && pick(r).some((p) => p.u === host && p.whole)) return '';
+      // (The body's own offsets: a block selected as one, by selectLocked().)
+      if ((cut || (r.startContainer === prose && r.endContainer === prose)) && pick(r).some((p) => p.u === host && p.whole)) return '';
       const caption = elOf(r.startContainer)?.closest('figcaption');
       stop = caption && host.contains(caption) ? caption : host;
       if (cut) why += ' (to cut a block with its notes, select all of it)';
@@ -939,20 +976,26 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     sel.setBaseAndExtent(start, offset, end.endContainer, end.endOffset);
     return why;
   }
+  /** The block with the cursor at its very end (forward) or start; null anywhere else, and in a margin note. */
+  function atEdge(forward: boolean): HTMLElement | null {
+    const sel = getSelection();
+    if (!sel?.rangeCount || !sel.isCollapsed) return null;
+    const at = sel.getRangeAt(0);
+    const u = walkUnits(prose).find((x) => x.contains(at.startContainer));
+    if (!u || u.closest('.margin-notes')) return null;
+    const rest = contentsOf(u);
+    if (forward) rest.setStart(at.startContainer, at.startOffset); else rest.setEnd(at.startContainer, at.startOffset);
+    const between = rest.cloneContents(); // a line break counts, but for the one that holds the last line open
+    return blank(between) && between.querySelectorAll('br').length <= (forward ? 1 : 0) ? u : null;
+  }
   /**
    * With the cursor at the end of a block with notes (forward: Delete), or at
    * the start of the block after one (Backspace), the browser would delete
    * the notes' aside: what to tell the writer instead, else ''.
    */
   function besideNotes(forward: boolean): string {
-    const sel = getSelection();
-    if (!sel?.rangeCount || !sel.isCollapsed) return '';
-    const at = sel.getRangeAt(0);
-    const u = walkUnits(prose).find((x) => x.contains(at.startContainer));
-    if (!u || u.closest('.margin-notes')) return '';
-    const rest = contentsOf(u);
-    if (forward) rest.setStart(at.startContainer, at.startOffset); else rest.setEnd(at.startContainer, at.startOffset);
-    if (!blank(rest.cloneContents())) return '';
+    const u = atEdge(forward);
+    if (!u) return '';
     if (forward) return u.nextElementSibling?.matches('.margin-notes') ? 'margin note kept: Delete stops at the end of a paragraph with notes' : '';
     const top = topLevel(u);
     return (top === u || top.firstElementChild === u) && top.previousElementSibling?.matches('.noted')
@@ -966,19 +1009,160 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     try { live.setStart(r.startContainer, r.startOffset); live.setEnd(r.endContainer, r.endOffset); } catch { return false; }
     return [...prose.querySelectorAll('.margin-notes')].some((a) => live.intersectsNode(a));
   };
+
+  // ── Beside blocks that aren't edited as they look ──
+  // Backspace at the start of the paragraph after a figure, formula, code or
+  // the like (or Delete at the end of the one before) selects it, and pressed
+  // again deletes it. A selection that starts or ends with one is taken off
+  // the page as a cut takes it: the browser would leave it there, and put
+  // what's typed somewhere else.
+  const isLocked = (n: Element) => n.getAttribute('contenteditable') === 'false';
+  /** The body's child just beyond the cursor, which the browser would delete, or delete past, if it isn't edited as it looks. */
+  function lockedBeside(forward: boolean): HTMLElement | null {
+    const u = atEdge(forward), beyond = (n: Element) => (forward ? n.nextElementSibling : n.previousElementSibling);
+    let n = u && beyond(topLevel(u));
+    while (n instanceof HTMLElement && n.style.display === 'none') n = beyond(n);
+    return n instanceof HTMLElement && isLocked(n.matches('.noted') ? n.firstElementChild ?? n : n) ? n : null;
+  }
+  /** Where the cursor was when selectLocked() selected a block, to go back to for anything but deleting it. */
+  let cameFrom: { node: Node; offset: number; block: HTMLElement } | null = null;
+  const lockedSelected = () => {
+    const sel = getSelection();
+    return !!cameFrom && !!sel?.rangeCount && !sel.isCollapsed && sel.anchorNode === prose && prose.childNodes[sel.anchorOffset] === cameFrom.block;
+  };
+  function backFromLocked() {
+    if (cameFrom?.node.isConnected) caret(cameFrom.node, cameFrom.offset);
+    cameFrom = null;
+  }
+  /** Selects such a block, for a second press to delete. Returns what to tell the writer. */
+  function selectLocked(n: HTMLElement): string {
+    if (n.matches('.footnotes')) return 'nothing deleted: a footnote goes with its number in the text';
+    if (n.matches('.le-live-md')) return 'nothing deleted: the block here is open as Markdown';
+    const r = document.createRange();
+    r.selectNode(n);
+    const why = cantCut(asBlocks(pick(r)), 'delete');
+    if (why) return why;
+    const sel = getSelection()!;
+    cameFrom = { node: sel.anchorNode!, offset: sel.anchorOffset, block: n };
+    sel.setBaseAndExtent(prose, r.startOffset, prose, r.endOffset);
+    const what = n.matches('.noted') ? 'block and its margin notes' : n.tagName === 'FIGURE' ? 'figure' : n.matches('.math-display') ? 'formula' : 'block';
+    return `${what} selected: press again to delete`;
+  }
+  /**
+   * A selection that starts or ends with such a block (or takes in one that
+   * has no Markdown to delete): deletes it, with `text` in its place unless
+   * that's null. False for any other selection, which the browser can do.
+   */
+  function replaceLocked(text: string | null): boolean {
+    const sel = getSelection();
+    const r = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+    if (!r || elOf(r.commonAncestorContainer)?.closest('[contenteditable="true"]') !== prose) return false;
+    const raw = pick(r), ends = raw.length ? [raw[0], raw.at(-1)!] : [];
+    if (!ends.some((p) => p.whole && isLocked(p.u)) && !raw.some((p) => kindOfUnit(p.u) === 'fixed')) return false;
+    const picks = asBlocks(raw), why = cantCut(picks, 'delete');
+    if (why) { hint(why); return true; }
+    const rec = keep(), byKey = lockedSelected();
+    for (const p of picks) rec.add(topLevel(p.u));
+    cutPicks(picks);
+    if (byKey) backFromLocked();
+    else if (text !== null) {
+      const words = document.createTextNode(text);
+      if (spot) { // whole blocks went: a paragraph in their place
+        const p = el('p', {}, text ? words : el('br'));
+        prose.insertBefore(p, spot.before ?? prose.querySelector(':scope > .footnotes'));
+        caret(text ? words : p, text.length);
+      } else {
+        sel!.getRangeAt(0).insertNode(words);
+        caret(words, text.length);
+      }
+      spot = null;
+    }
+    holdUntil = 0;
+    didOurs(rec.restore);
+    return true;
+  }
+  // Such blocks don't show the browser's selection: outline the ones it takes whole.
+  document.addEventListener('selectionchange', () => {
+    const sel = getSelection(), r = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+    const on = r && prose.contains(r.commonAncestorContainer) ? pick(r).filter((p) => p.whole && isLocked(p.u)).map((p) => p.u) : [];
+    for (const n of prose.querySelectorAll<HTMLElement>('[data-le-picked]')) if (!on.includes(n)) delete n.dataset.lePicked;
+    for (const n of on) n.dataset.lePicked = '';
+  });
+  /**
+   * Backspace after an empty heading, or Delete in one: the heading goes, and
+   * the text beside it stays what it was (the browser would make it the heading).
+   */
+  function dropHeading(forward: boolean): boolean {
+    const u = atEdge(forward), units = walkUnits(prose);
+    const [head, text] = u && forward ? [u, units[units.indexOf(u) + 1]] : u ? [units[units.indexOf(u) - 1], u] : [];
+    if (!head || !text || !/^H[1-6]$/.test(head.tagName) || !blank(head) || kindOfUnit(text) !== 'text') return false;
+    const rec = keep();
+    deletedFrom(head);
+    head.remove();
+    const start = contentsOf(text);
+    caret(start.startContainer, 0);
+    didOurs(rec.restore);
+    return true;
+  }
+  /** The browser is about to delete at the cursor, or the selection: the blocks that takes from were deleted from on purpose. */
+  function deleting(forward: boolean) {
+    const sel = getSelection();
+    if (!sel?.rangeCount || !prose.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
+    if (!sel.isCollapsed) { for (const p of pick(sel.getRangeAt(0))) deletedFrom(p.u); return; }
+    const units = walkUnits(prose), i = units.findIndex((u) => u.contains(sel.anchorNode));
+    deletedFrom(units[i]);
+    if (atEdge(forward)) deletedFrom(units[i + (forward ? 1 : -1)]); // the two join
+  }
+  /**
+   * Puts right what the browser can do to the body's own blocks: a block it
+   * moved inside another comes back out, with all that followed it, and text
+   * left loose in the body becomes a paragraph.
+   */
+  function settle() {
+    const sel = getSelection(), at = sel?.anchorNode, offset = sel?.anchorOffset ?? 0;
+    const nested = () => [...prose.querySelectorAll<HTMLElement>('[data-le-kind]')]
+      .map((u) => u.closest<HTMLElement>('.noted') ?? u.closest<HTMLElement>('.margin-notes') ?? u).find((u) => u.parentElement !== prose);
+    let last: HTMLElement | null = null, moved = false;
+    for (let n = nested(); n; n = nested(), moved = true) {
+      const rest: Node[] = [];
+      for (let s: Node | null = n; s; s = s.nextSibling) rest.push(s);
+      topLevel(n).after(...rest);
+    }
+    let run: ChildNode[] = [];
+    for (const n of [...prose.childNodes, null]) {
+      if (n && (n.nodeType === Node.TEXT_NODE ? run.length || n.nodeValue?.trim() : /^(BR|B|STRONG|I|EM|S|DEL|CODE|A|SPAN|SUP|IMG)$/.test(n.nodeName))) { run.push(n); continue; }
+      if (!run.length) continue;
+      last = el('p');
+      run[0].before(last);
+      last.append(...run);
+      run = [];
+      moved = true;
+    }
+    if (!moved || !at) return;
+    if (at !== prose) caret(at, offset);
+    else if (last) caret(last, last.lastChild?.nodeName === 'BR' ? last.childNodes.length - 1 : last.childNodes.length);
+  }
+
   // Typing over or deleting a selection: what beforeinput would do, done again on the selection cut short.
   prose.addEventListener('beforeinput', (e) => {
-    if (e.isComposing || !/^(insert|delete)/.test(e.inputType) || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    if (!/^(insert|delete)/.test(e.inputType) || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    const forward = e.inputType.endsWith('Forward'), text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+    if (e.isComposing) { if (!getSelection()?.isCollapsed) deleting(false); return; }
     if (e.inputType.startsWith('delete') && getSelection()?.isCollapsed) {
+      const beside = lockedBeside(forward);
+      if (beside) { e.preventDefault(); hint(selectLocked(beside)); return; }
       // A delete from the cursor that would reach into a note's aside (keydown catches the usual ones).
-      if (e.getTargetRanges().some(reachesNotes)) { e.preventDefault(); hint('margin note kept: nothing deleted'); }
+      if (e.getTargetRanges().some(reachesNotes)) { e.preventDefault(); hint('margin note kept: nothing deleted'); return; }
+      if (dropHeading(forward)) { e.preventDefault(); return; }
+      deleting(forward);
       return;
     }
     const why = clampToNotes(false);
+    if (replaceLocked(e.inputType.startsWith('insert') ? text : null)) { e.preventDefault(); return; }
+    if (!getSelection()?.isCollapsed) deleting(false);
     if (!why) return;
     e.preventDefault();
     const collapsed = getSelection()!.isCollapsed;
-    const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
     if (e.inputType === 'insertParagraph') document.execCommand('insertParagraph');
     else if (e.inputType === 'insertLineBreak') document.execCommand('insertLineBreak');
     else if (e.inputType.startsWith('insert') && text) document.execCommand('insertText', false, text);
@@ -988,12 +1172,14 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
 
   // ── Typing ──
   const singleLine = (t: EventTarget | null) => t instanceof Element && !!t.closest('figcaption, .margin-notes p, .footnotes p, h1');
-  prose.addEventListener('input', () => { renumber(); touch(); });
+  prose.addEventListener('input', () => { settle(); renumber(); touch(); });
   title?.addEventListener('input', touch);
   const onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && ourUndo.length) { e.preventDefault(); undoOurs(); return; }
+    // A figure or the like selected by Backspace or Delete: pressed again it goes; any other key carries on from where the cursor was.
+    if (lockedSelected() && !/^(Backspace|Delete|Meta|Control|Alt|Shift)$/.test(e.key) && !(mod && /^[cx]$/i.test(e.key))) { backFromLocked(); holdUntil = 0; setStatus(dirty ? 'unsaved' : 'no changes', !dirty); }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && oursIsNext()) { e.preventDefault(); undoOurs(); return; }
     if (e.key === 'Enter' && singleLine(e.target)) {
       e.preventDefault();
       const li = e.target instanceof Element ? e.target.closest<HTMLElement>('.footnotes li') : null;
@@ -1005,6 +1191,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     if (e.key === 'Backspace' || e.key === 'Delete') {
       // A selection running into a margin note: delete only up to it (or nothing, if all of it was in the note).
       const why = clampToNotes(false);
+      if (replaceLocked(null)) { e.preventDefault(); return; } // (the browser may not try, so not left to beforeinput)
       if (why) { if (getSelection()?.isCollapsed) e.preventDefault(); hint(why); return; }
       const beside = besideNotes(e.key === 'Delete');
       if (beside) { e.preventDefault(); hint(beside); return; }
@@ -1032,7 +1219,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   title?.addEventListener('keydown', onKey);
   // Undo from the Edit menu, when the last change was a cut or paste of ours.
   prose.addEventListener('beforeinput', (e) => {
-    if (e.inputType !== 'historyUndo' || !ourUndo.length || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    if (e.inputType !== 'historyUndo' || !oursIsNext() || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     e.preventDefault();
     undoOurs();
   });
@@ -1108,9 +1295,9 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     return walkUnits(prose).filter((u) => got.has(u)).map((u) => got.get(u)!);
   }
   /** Why the picks can't be cut (save() couldn't find a line to delete), or ''. */
-  const cantCut = (picks: Pick[]) => {
+  const cantCut = (picks: Pick[], verb = 'cut') => {
     const u = picks.find((p) => p.u.dataset.leKind === 'fixed' || stray(p.u))?.u;
-    return u ? `can't cut “${(u.textContent ?? '').trim().slice(0, 32)}…”: it isn't matched to its Markdown (use Side by side or Edit)` : '';
+    return u ? `can't ${verb} “${(u.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 32)}…”: it isn't matched to its Markdown (use Side by side or Edit)` : '';
   };
 
   /** A unit's Markdown, as save() would write it: as in the file unless edited here. */
@@ -1194,7 +1381,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     return { add, restore };
   }
   function undoOurs() {
-    ourUndo.pop()?.();
+    ourUndo.pop()?.restore();
     hideTools(); hideAdd(); chip.remove();
     if (anyChanges()) changed(); else { dirty = false; setStatus('no changes', true); }
   }
@@ -1225,7 +1412,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     while (next?.classList.contains('le-live-md')) next = next.nextElementSibling;
     const wraps = new Set<HTMLElement>(), keys = new Set<number>();
     for (const p of picks) {
-      if (!p.whole) { p.inner.deleteContents(); continue; }
+      if (!p.whole) { deletedFrom(p.u); p.inner.deleteContents(); continue; }
       goneOnPurpose(p.u, true); // its notes go with it (see lostNotes())
       const w = p.u.closest<HTMLElement>('.noted');
       if (w) wraps.add(w);
@@ -1313,8 +1500,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const rec = keep();
     for (const p of picks) rec.add(topLevel(p.u));
     cutPicks(picks);
-    changed();
-    ourUndo.push(rec.restore);
+    didOurs(rec.restore);
   }
   prose.addEventListener('copy', (e) => onClip(e, false));
   prose.addEventListener('cut', (e) => onClip(e, true));
@@ -1366,7 +1552,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       const head = contentsOf(u), tail = contentsOf(u);
       head.setEnd(at.startContainer, at.startOffset);
       tail.setStart(at.startContainer, at.startOffset);
-      if (text && top === u && blank(u)) { u.replaceWith(...made); emptied = true; } // an empty paragraph: they take its place
+      if (text && top === u && blank(u)) { deletedFrom(u); u.replaceWith(...made); emptied = true; } // an empty paragraph: they take its place
       else if (parts.every((p) => marginNoteBody(p) !== null)) last.after(...made);
       else if (blank(head.cloneContents())) top.before(...made);
       else if (!text || blank(tail.cloneContents())) last.after(...made);
@@ -1385,8 +1571,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     else if (emptied) caretNear(made.at(-1)!);
     spot = sel.anchorNode ? { node: sel.anchorNode, offset: sel.anchorOffset, before: made.at(-1)!.nextElementSibling } : null;
     hideTools(); hideAdd(); chip.remove();
-    changed();
-    ourUndo.push(rec.restore);
+    didOurs(rec.restore);
   }
 
   // Paste: Markdown blocks as above; words copied inside a paragraph as typed
@@ -1400,6 +1585,10 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const asBlocks = !singleLine(e.target) && e.target instanceof Node && prose.contains(e.target) && !!(md || (!words && looksLikeBlocks(text)));
     // Over a selection running into a margin note: blocks replace it as a cut would; text is typed over it.
     const clamped = clampToNotes(asBlocks);
+    if (!asBlocks && !getSelection()?.isCollapsed) {
+      if (!replaceLocked('')) deleting(false);
+      else if (!getSelection()?.isCollapsed) return; // it can't be deleted
+    }
     if (singleLine(e.target)) {
       // A margin note copied whole pastes into a field as its text.
       const one = md ? mdBlocks(md) : [];
@@ -1447,10 +1636,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   }
 
   async function save() {
-    // Stray text typed straight into the body becomes a paragraph.
-    for (const n of [...prose.childNodes]) {
-      if (n.nodeType === Node.TEXT_NODE && n.nodeValue?.trim()) { const p = el('p'); n.replaceWith(p); p.append(n); }
-    }
+    settle(); // no block inside another, no text loose in the body
     const now = walkUnits(prose).filter((u) => u.dataset.leKind !== 'fixed' && u.dataset.leKind !== 'footnotes');
     // New blocks (a paragraph started with Enter) belong with the block above them.
     const groups = new Map<number, HTMLElement[]>();
@@ -1526,6 +1712,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       setStatus('not saved');
       return;
     }
+    for (const n of lost) removed.add(n.k); // agreed to: the dev server needn't ask again
 
     saveBtn.disabled = true;
     setStatus('saving…');
@@ -1541,11 +1728,12 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       // guarding against leaving with unsaved changes (they are being saved).
       sessionStorage.setItem(RESUME, JSON.stringify({ ...(caret ?? { path, unit: -1, offset: 0 }), at: Date.now() }));
       dirty = false;
-      const r = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: H, body: out });
-      if (!r.ok) {
+      // The blocks removed on purpose are counted in the file as loaded: no use if it has changed since.
+      const why = await writeFile(path, out, disk === source ? [...removed, ...overrides.keys()] : undefined);
+      if (why) {
         sessionStorage.removeItem(RESUME);
         dirty = true;
-        setStatus(`error: ${await r.text()}`);
+        setStatus(why);
         return;
       }
       setStatus('saved, reloading…', true);

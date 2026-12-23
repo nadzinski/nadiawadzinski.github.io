@@ -17,7 +17,11 @@ export interface SourceBlock {
 
 export const squash = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
 const KEY = 48;
+/** What a block is matched by: its squashed text, or, when that leaves nothing (a lone “.” or “…”, an emoji, Chinese), its characters as they are. */
+const keyOf = (s: string) => (squash(s) || s.normalize('NFKD').replace(/\s+/g, '')).slice(0, KEY);
 const LIST = /^\s{0,3}(?:[-*+]|\d+[.)])\s/;
+/** A heading's line. `##` alone is one too: it renders as an empty heading. */
+const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 
 export interface Note { start: number; end: number; kind: 'margin' | 'footnote' | 'ref'; body: string }
 
@@ -70,11 +74,11 @@ export function firstWords(body: string, n = 5) {
 }
 
 /** Roughly the text a block renders to. */
-function plain(md: string) {
+export function plain(md: string) {
   return withMathText(withoutNotes(md)) // notes leave the paragraph; formulas become the text they show
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links and images: keep the text
     .replace(/<[^>]+>/g, ' ')
-    .replace(/^\s{0,3}(?:#{1,6}\s|>\s?|[-*+]\s|\d+[.)]\s)/gm, '');
+    .replace(/^\s{0,3}(?:#{1,6}(?:\s|$)|>\s?|[-*+]\s|\d+[.)]\s)/gm, '');
 }
 
 /** Where the body starts, after any frontmatter. */
@@ -105,12 +109,12 @@ export function sourceBlocks(text: string): SourceBlock[] {
       kind = note[1].toLowerCase() as BlockKind;
       // Links count by their text, as in plain(): the page doesn't show their URLs.
       const text = body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
-      key = squash(withMathText(text)).slice(0, KEY);
+      key = keyOf(withMathText(text));
     }
     else if (/^(```|~~~)/.test(first)) { kind = 'code'; key = squash(buf.slice(1).join('\n')).slice(0, KEY); }
     else {
-      key = squash(plain(body)).slice(0, KEY);
-      if (/^#{1,6}\s/.test(first)) kind = 'heading';
+      key = keyOf(plain(body));
+      if (HEADING.test(first)) kind = 'heading';
       else if (LIST.test(raw)) kind = 'list';
     }
     const prev = blocks.at(-1);
@@ -128,7 +132,7 @@ export function sourceBlocks(text: string): SourceBlock[] {
     } else if (!line.trim()) {
       close(offset - 1);
     } else {
-      const heading = /^\s{0,3}#{1,6}\s/.test(line);
+      const heading = HEADING.test(line);
       if (heading) close(offset - 1);
       if (start < 0) { start = offset; first = line.trim(); }
       buf.push(line);
@@ -164,10 +168,10 @@ export interface RenderedKey { kind: 'figure' | 'margin' | 'other'; key: string 
 
 export function renderedKey(el: Element): RenderedKey {
   if (el.matches('figure[data-figure]')) return { kind: 'figure', key: el.getAttribute('data-figure') ?? '' };
-  if (el.closest('.margin-notes')) return { kind: 'margin', key: squash(el.textContent ?? '').slice(0, KEY) };
+  if (el.closest('.margin-notes')) return { kind: 'margin', key: keyOf(el.textContent ?? '') };
   // A captioned code listing: match on the code, not the caption.
   const target = el.matches('.listing') ? el.querySelector('pre') ?? el : el;
-  return { kind: 'other', key: squash(textOf(target)).slice(0, KEY) };
+  return { kind: 'other', key: keyOf(textOf(target)) };
 }
 
 /** Loose: one key starts the other (good for following a cursor through text being typed). Strict: the keys are equal. */
@@ -181,6 +185,7 @@ export function matches(block: SourceBlock, el: Element, strict = false) {
   const r = renderedKey(el);
   if (block.kind === 'figure' || r.kind === 'figure') return block.kind === r.kind && block.key === r.key;
   if ((block.kind === 'margin') !== (r.kind === 'margin')) return false;
+  if (block.kind === 'heading' && !block.key) return /^H[1-6]$/.test(el.tagName) && !r.key; // an empty heading has no text to compare
   return same(block.key, r.key, strict);
 }
 
@@ -201,5 +206,6 @@ export function align(els: Element[], blocks: SourceBlock[], reach = 12): number
  * paragraph written straight above a list, say, renders as two elements).
  */
 export function sameText(md: string, el: Element) {
-  return squash(plain(md)) === squash(textOf(el));
+  const a = plain(md), b = textOf(el);
+  return squash(a) === squash(b) && (squash(a) !== '' || keyOf(a) === keyOf(b));
 }

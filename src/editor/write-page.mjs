@@ -119,7 +119,12 @@ async function doSave() {
     const now = await readDisk();
     if (now !== disk && !confirm(path + ' changed on disk since you opened it. Overwrite those changes?')) { setStatus('not saved: file changed on disk'); return; }
     const text = ta.value;
-    const r = await fetch('/__edit/file?path=' + encodeURIComponent(path), { method: 'PUT', headers: H, body: text });
+    const put = (anyway) => fetch('/__edit/file?path=' + encodeURIComponent(path) + anyway, { method: 'PUT', headers: H, body: text });
+    let r = await put('');
+    if (r.status === 422) { // it would lose a lot (check-save.ts)
+      if (!confirm(await r.text() + '\\n\\nSave anyway?')) { setStatus('not saved'); return; }
+      r = await put('&anyway');
+    }
     if (!r.ok) { setStatus('error: ' + await r.text()); return; }
     disk = text;
     setStatus('saved ' + new Date().toTimeString().slice(0, 5) + ', updating preview…', true);

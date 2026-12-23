@@ -113,7 +113,23 @@ at the end of the paragraph before typing, deleting or cutting, so the note
 stays (a note goes with its × button, Backspace in the empty note, or a cut of
 its whole paragraph). Before writing, Save asks if a margin note or footnote
 would disappear any other way, and won't write a footnote on a line of its
-own. Every save through the dev server (Edit, Side by side and live edit)
+own.
+
+Backspace just after a figure, formula, code block or other block with a dashed
+outline (or Delete just before one) selects it, and a second press deletes it;
+any other key carries on from where the cursor was. A block that isn't matched to
+its Markdown can't be deleted here, and live edit says so.
+
+The dev server checks every save against the file before writing it
+(`src/editor/check-save.ts`). From live edit, it refuses one that would lose or
+run together blocks you haven't deleted from on the page. From Edit and Side by
+side, where you see the Markdown itself (and from a tab left open since before
+this check), it refuses one that would lose three or more headings, figures,
+notes, formulas or code blocks, run more than three blocks into one, or lose half
+the post. Nothing is written: the editor lists what would go and asks whether to
+save anyway, and Cancel leaves both the file and your text as they were.
+
+Every save through the dev server (Edit, Side by side and live edit)
 first keeps the file as it was in `.astro/live-edit-backups/`, the last 20
 versions per file (ignored by git, so drafts stay on this machine). **Undo last
 save**, in the live edit bar and the dock, puts the version from before the

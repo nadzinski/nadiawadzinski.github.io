@@ -3,7 +3,7 @@
 // its Markdown source. Saving writes the file; the dev server then reloads.
 
 import { TOPIC_NAMES } from '../lib/topics';
-import { enterLive, resumeLive, undoLastSave } from './live';
+import { enterLive, resumeLive, undoLastSave, writeFile } from './live';
 
 const HEADERS = { 'x-local-edit': '1' };
 
@@ -103,8 +103,8 @@ async function openEditor(block: HTMLElement) {
   const doSave = async () => {
     save.disabled = true;
     status.textContent = 'saving…';
-    const r = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: HEADERS, body: ta.value });
-    if (!r.ok) { status.textContent = `error: ${await r.text()}`; save.disabled = false; return; }
+    const why = await writeFile(path, ta.value).catch((e) => `error: ${e.message}`);
+    if (why) { status.textContent = why; save.disabled = false; return; }
     status.textContent = 'saved, reloading…';
     // The dev server reloads on content changes; this is a fallback.
     setTimeout(() => location.reload(), 1500);
