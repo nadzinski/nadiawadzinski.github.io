@@ -19,7 +19,21 @@ export const squash = (s: string) => s.toLowerCase().normalize('NFKD').replace(/
 const KEY = 48;
 /** What a block is matched by: its squashed text, or, when that leaves nothing (a lone “.” or “…”, an emoji, Chinese), its characters as they are. */
 const keyOf = (s: string) => (squash(s) || s.normalize('NFKD').replace(/\s+/g, '')).slice(0, KEY);
-const LIST = /^\s{0,3}(?:[-*+]|\d+[.)])\s/;
+/**
+ * A list item's line: indent, bullet or number and its . or ), then its text.
+ * A marker with nothing after it is one too, an empty item; a rule written as
+ * stars or dashes (* * *) isn't.
+ */
+const ITEM = /^(\s{0,3})(?!(?:[-*]\s*){3,}$)(?:([-*+])|(\d{1,9})([.)]))(?:(\s+)(.*))?$/;
+/** `mark`: - * + . or ). `width`: how far a line must be indented to be inside the item. */
+interface Item { mark: string; number: number; width: number; text: string }
+function itemOf(line: string): Item | null {
+  const m = ITEM.exec(line);
+  if (!m) return null;
+  const end = m[1].length + (m[2] ?? m[3] + m[4]).length;
+  return { mark: m[2] ?? m[4], number: Number(m[3] ?? 1), width: end + (m[6] && m[5].length < 5 ? m[5].length : 1), text: m[6] ?? '' };
+}
+const indentOf = (line: string) => line.search(/\S/);
 /** A heading's line. `##` alone is one too: it renders as an empty heading. */
 const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 
@@ -78,8 +92,48 @@ export function plain(md: string) {
   return withMathText(withoutNotes(md)) // notes leave the paragraph; formulas become the text they show
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links and images: keep the text
     .replace(/<[^>]+>/g, ' ')
-    .replace(/^\s{0,3}(?:#{1,6}(?:\s|$)|>\s?|[-*+]\s|\d+[.)]\s)/gm, '');
+    .replace(/^\s{0,3}(?:#{1,6}(?:\s|$)|>\s?|(?:[-*+]|\d+[.)])(?:\s|$))/gm, '');
 }
+
+/** A list of one level, each item a single paragraph: what live edit takes apart and puts together. */
+export interface List {
+  mark: string;
+  first: number;
+  /** A blank line between every two items. */
+  spaced: boolean;
+  /** The items' Markdown, without markers. */
+  items: string[];
+}
+/** What makes a line in an item more than its paragraph's text. */
+const NESTED = /^(?:(?:[-*+]|\d+[.)]|#{1,6})(?:\s|$)|>|```|~~~|\$\$)/;
+
+/** The list some Markdown is, or null if it's anything else, or more than that. */
+export function listOf(md: string): List | null {
+  let list: List | null = null;
+  let width = 0, gap = false, gaps = 0;
+  for (const line of md.split('\n')) {
+    if (!line.trim()) { gap = true; continue; }
+    const item = itemOf(line);
+    if (item && !(list && indentOf(line) >= width)) {
+      if (list && item.mark !== list.mark) return null;
+      if (list && gap) gaps++;
+      list ??= { mark: item.mark, first: item.number, spaced: false, items: [] };
+      list.items.push(item.text);
+      width = item.width;
+    } else {
+      if (!list || gap || NESTED.test(line.trim())) return null;
+      list.items.push(`${list.items.pop()}\n${line}`);
+    }
+    gap = false;
+  }
+  if (!list || list.items.some((s) => NESTED.test(s))) return null;
+  list.spaced = gaps > 0 && gaps === list.items.length - 1;
+  return list;
+}
+
+/** A list as Markdown: numbered in order, evenly spaced, and without its empty items. */
+export const listMarkdown = ({ mark, first, spaced, items }: List) =>
+  items.filter((s) => s.trim()).map((s, i) => `${/[.)]/.test(mark) ? first + i : ''}${mark} ${s}`).join(spaced ? '\n\n' : '\n');
 
 /** Where the body starts, after any frontmatter. */
 export function bodyStart(text: string) {
@@ -87,7 +141,12 @@ export function bodyStart(text: string) {
   return m ? m[0].length : 0;
 }
 
-/** The blank-line separated blocks of a Markdown body. A list is one block even when its items are spaced out. */
+/**
+ * The blocks of a Markdown body: separated by blank lines, except that a list
+ * is one block even when its items are spaced out, and a heading, or a list
+ * straight under a paragraph or under a list with another marker, starts one
+ * without a blank line, as it does on the page.
+ */
 export function sourceBlocks(text: string): SourceBlock[] {
   const blocks: SourceBlock[] = [];
   let offset = bodyStart(text);
@@ -96,6 +155,8 @@ export function sourceBlocks(text: string): SourceBlock[] {
   let first = '';
   let fence: string | null = null;
   let buf: string[] = [];
+  let list: Item | null = null; // the last item of the list being read
+  let goesOn = false; // this block is more of that list: a later item of a spaced-out one, or a paragraph indented under an item
   const close = (end: number) => {
     if (start < 0) return;
     const body = buf.join('\n');
@@ -115,11 +176,10 @@ export function sourceBlocks(text: string): SourceBlock[] {
     else {
       key = keyOf(plain(body));
       if (HEADING.test(first)) kind = 'heading';
-      else if (LIST.test(raw)) kind = 'list';
+      else if (itemOf(raw)) kind = 'list';
     }
     const prev = blocks.at(-1);
-    // A later item of a spaced-out list, or a paragraph indented under an item.
-    if (prev?.kind === 'list' && (LIST.test(raw) || /^ {2,}\S/.test(raw))) {
+    if (prev && goesOn) {
       prev.end = end;
       prev.key = keyOf(plain(text.slice(prev.start, end))); // the page shows it as one list, so match by all of it
     } else blocks.push({ start, end, kind, key });
@@ -134,9 +194,17 @@ export function sourceBlocks(text: string): SourceBlock[] {
     } else if (!line.trim()) {
       close(offset - 1);
     } else {
-      const heading = HEADING.test(line);
-      if (heading) close(offset - 1);
-      if (start < 0) { start = offset; first = line.trim(); }
+      const heading = HEADING.test(line), item = itemOf(line), inside = !!list && indentOf(line) >= list.width;
+      // (Only a bullet or a 1, with text after it, ends a paragraph; and nothing but a blank line ends HTML.)
+      const newList = item && !inside && (list ? item.mark !== list.mark : item.number === 1 && item.text && !first.startsWith('<'));
+      if (heading || newList) close(offset - 1);
+      if (start < 0) {
+        start = offset;
+        first = line.trim();
+        goesOn = inside || (!!item && item.mark === list?.mark);
+        if (!goesOn) list = null;
+      }
+      if (item && !inside && (list || !buf.length)) list = item;
       buf.push(line);
       const f = line.trim().match(/^(```|~~~)/);
       if (f && buf.length === 1) fence = f[1];
@@ -194,11 +262,19 @@ export function matches(block: SourceBlock, el: Element, strict = false) {
 /** For each rendered element (in page order), the index of its source block, or -1. */
 export function align(els: Element[], blocks: SourceBlock[], reach = 12): number[] {
   let next = 0;
-  return els.map((el) => {
+  const found = els.map((el) => {
     for (let j = next; j < Math.min(blocks.length, next + reach); j++) {
       if (matches(blocks[j], el, true)) { next = j + 1; return j; }
     }
     return -1;
+  });
+  // A list whose text doesn't match (there's an &amp; in it, say): the only one
+  // in the file between the blocks matched either side of it is still the one.
+  return found.map((k, i) => {
+    if (k >= 0 || !els[i].matches('ul, ol')) return k;
+    const from = found.slice(0, i).findLast((j) => j >= 0) ?? -1, to = found.slice(i).find((j) => j >= 0) ?? blocks.length;
+    const lists = blocks.flatMap((b, j) => (b.kind === 'list' && j > from && j < to ? [j] : []));
+    return lists.length === 1 ? lists[0] : -1;
   });
 }
 

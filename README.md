@@ -108,6 +108,17 @@ of the file exactly as it was. The page reloads, and live edit carries on with
 the cursor where it was. **Done** leaves live edit. The code is in
 `src/editor/live.ts`; `src/editor/blocks.ts` matches the page's blocks to the file.
 
+Lists: `- ` or `1. ` typed at the start of a paragraph makes it a list (⌘Z gives
+the typed text back). Enter starts the next item, and in an empty item leaves
+the list. Backspace at the start of an item joins it to the one above; the first
+becomes a paragraph. Items can be cut and pasted within a list or elsewhere, and
+a pasted list stays one. A list you edit is saved with its own markers, numbered
+in order and evenly spaced, without empty items; the items you didn't edit keep
+their Markdown, and so do lists you didn't touch. A margin note written at the
+end of an item shows as a `*` there, stays with its item and can be edited in the
+margin. Nested lists, task lists and items of several paragraphs open as Markdown
+when clicked.
+
 Safeguards: a selection that runs from a paragraph into its margin note stops
 at the end of the paragraph before typing, deleting or cutting, so the note
 stays (a note goes with its × button, Backspace in the empty note, or a cut of
