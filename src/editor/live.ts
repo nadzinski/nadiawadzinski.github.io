@@ -190,6 +190,13 @@ function inline(node: Node, sup?: SupFn): string {
 /** One line of text. Line breaks at its end (⇧Enter there) go: as Markdown they'd show a backslash. */
 const line = (n: Node, sup?: SupFn) => inline(n, sup).replace(/[ \t]+/g, ' ').replace(/(?:\\\n\s*)+$/, '').trim();
 
+/** Blocks of Markdown one after another, a blank line between them; items of a list typed as paragraphs (“1. …”, “2. …”) stay one list. */
+const MARKER = /^(?:([-*+])|\d+([.)]))\s/;
+function inOrder(parts: string[]) {
+  const marker = (md: string) => { const m = md.match(MARKER); return m ? m[1] ?? m[2] : ''; };
+  return parts.reduce((all, md, i) => all + (i ? (marker(md) && marker(md) === marker(parts[i - 1]) ? '\n' : '\n\n') : '') + md, '');
+}
+
 function toMarkdown(u: HTMLElement, kind: Kind, sup?: SupFn): string {
   if (kind === 'figure') {
     const caption = u.querySelector('figcaption');
@@ -1104,6 +1111,20 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     didOurs(rec.restore);
     return true;
   }
+  /**
+   * Enter at the start of a heading: an empty paragraph above it, with the
+   * cursor in it (the browser would make another heading there). It's the way
+   * to put a paragraph between a figure and the heading after it.
+   */
+  function paragraphAbove(): boolean {
+    const h = atEdge(false);
+    if (!h || !/^H[1-6]$/.test(h.tagName) || blank(h)) return false;
+    const rec = keep(), p = el('p', {}, el('br'));
+    topLevel(h).before(p);
+    caret(p, 0);
+    didOurs(rec.restore);
+    return true;
+  }
   /** The browser is about to delete at the cursor, or the selection: the blocks that takes from were deleted from on purpose. */
   function deleting(forward: boolean) {
     const sel = getSelection();
@@ -1157,6 +1178,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
       deleting(forward);
       return;
     }
+    if (e.inputType === 'insertParagraph' && paragraphAbove()) { e.preventDefault(); return; }
     const why = clampToNotes(false);
     if (replaceLocked(e.inputType.startsWith('insert') ? text : null)) { e.preventDefault(); return; }
     if (!getSelection()?.isCollapsed) deleting(false);
@@ -1678,7 +1700,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
             keptOriginal = true;
           } else parts.push(toMarkdown(u, kind === 'markdown' ? 'text' : kind, footnoteMarkdown));
         }
-        text = parts.filter(Boolean).join('\n\n');
+        text = inOrder(parts.filter(Boolean));
       }
       if (text && overrides.get(k) === undefined) text = keepTypography(original(k), text);
       if (text !== original(k)) edits.push({ start: blocks[k].start, end: blocks[k].end, text });

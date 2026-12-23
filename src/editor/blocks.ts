@@ -119,8 +119,10 @@ export function sourceBlocks(text: string): SourceBlock[] {
     }
     const prev = blocks.at(-1);
     // A later item of a spaced-out list, or a paragraph indented under an item.
-    if (prev?.kind === 'list' && (LIST.test(raw) || /^ {2,}\S/.test(raw))) prev.end = end;
-    else blocks.push({ start, end, kind, key });
+    if (prev?.kind === 'list' && (LIST.test(raw) || /^ {2,}\S/.test(raw))) {
+      prev.end = end;
+      prev.key = keyOf(plain(text.slice(prev.start, end))); // the page shows it as one list, so match by all of it
+    } else blocks.push({ start, end, kind, key });
     start = -1;
     buf = [];
   };
