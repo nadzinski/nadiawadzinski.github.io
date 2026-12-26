@@ -19,9 +19,13 @@ export async function getStaticPaths() {
 // proposed for and the figure it would follow (in any version's meta.json).
 // figure/group: for a new round of drafts kept apart from the old ones, the
 // post's ::figure[name] this folder drafts, and a section of its own for them.
-interface Meta { title?: string; summary?: string; relationships?: string[]; tryThis?: string[]; notes?: string[]; section?: string; after?: string; figure?: string; group?: string }
+// changed: what a version changes from the one before it, in a few words each.
+// A figure with such a list is shown as before and after: the list, then its
+// first and last versions side by side (starting at phone size if every change
+// begins with "Phone:"). Sections of those come first.
+interface Meta { title?: string; summary?: string; relationships?: string[]; tryThis?: string[]; notes?: string[]; section?: string; after?: string; figure?: string; group?: string; changed?: string[] }
 interface Version { folder: string; src: string; id: string; meta: Meta }
-interface Draft { name: string; figure: string; post?: string; before?: string; after?: string; proposedAfter?: string; versions: Version[]; section: string; pos: number; changed: number }
+interface Draft { name: string; figure: string; post?: string; before?: string; after?: string; proposedAfter?: string; versions: Version[]; section: string; pos: number; changed: number; changes?: string[] }
 interface Group { title: string; pos: number; drafts: Draft[]; latest: boolean }
 
 const metas = import.meta.glob<Meta>('/figure-drafts/*/*/meta.json', { eager: true, import: 'default' });
@@ -72,7 +76,7 @@ const drafts: Draft[] = [...byFigure].map(([name, versions]) => {
   const near = meta.after ? figurePos.get(meta.after) : undefined;
   const section = meta.group ?? placed?.section ?? near?.section ?? meta.section ?? 'Other drafts';
   const pos = placed?.pos ?? (near ? near.pos + .5 : Infinity);
-  return { name, figure, versions, ...context(figure), proposedAfter: placed ? undefined : meta.after, section, pos, changed: lastChanged(name) };
+  return { name, figure, versions, ...context(figure), proposedAfter: placed ? undefined : meta.after, section, pos, changed: lastChanged(name), changes: versions.length > 1 ? versions.at(-1)!.meta.changed : undefined };
 });
 const groups: Group[] = [];
 for (const d of drafts.sort((a, b) => a.pos - b.pos)) {
@@ -80,7 +84,8 @@ for (const d of drafts.sort((a, b) => a.pos - b.pos)) {
   if (!g) groups.push(g = { title: d.section, pos: headings.find((h) => h.title === d.section)?.pos ?? d.pos, drafts: [], latest: false });
   g.drafts.push(d);
 }
-groups.sort((a, b) => a.pos - b.pos);
+const beforeAfter = (g: Group) => Number(g.drafts.every((d) => d.changes));
+groups.sort((a, b) => beforeAfter(b) - beforeAfter(a) || a.pos - b.pos);
 // The section whose drafts changed most recently starts open; the others closed.
 const newest = (g: Group) => Math.max(...g.drafts.map((d) => d.changed));
 const latest = groups.reduce<Group | undefined>((best, g) => (!best || newest(g) > newest(best) ? g : best), undefined);
@@ -107,9 +112,21 @@ if (latest) latest.latest = true;
   <details class="group" data-group={g.title} data-latest={g.latest ? '1' : undefined} open={g.latest}>
     <summary>
       <span class="g-title">{g.title}</span>
-      <span class="g-meta">{g.drafts.length} {g.drafts.length === 1 ? 'figure' : 'figures'}: {g.drafts.map((d) => d.name).join(', ')}</span>
+      <span class="g-meta">{g.drafts.length} {g.drafts.length === 1 ? 'figure' : 'figures'}: {g.drafts.map((d) => (d.changes ? d.figure : d.name)).join(', ')}</span>
     </summary>
-  {g.drafts.map((d) => (
+  {g.drafts.map((d) => d.changes ? (
+    <section class="draft changes" data-figure={d.name} data-changes={d.changes.every((c) => c.startsWith('Phone:')) ? 'phone' : 'reading'} data-versions={JSON.stringify(d.versions.map((v) => ({ folder: v.folder, title: v.meta.title ?? v.folder, src: v.src })))}>
+      <div class="row">
+        <div class="gut">figure</div>
+        <div>
+          <h2><code>{d.figure}</code></h2>
+          <ul>{d.changes.map((c) => <li>{c}</li>)}</ul>
+          <span class="seg"><button type="button" data-size="reading">Desktop</button><button type="button" data-size="phone">Phone</button></span>
+        </div>
+      </div>
+      <div class="board"></div>
+    </section>
+  ) : (
     <section class="draft" data-figure={d.name} data-versions={JSON.stringify(d.versions.map((v) => ({ folder: v.folder, title: v.meta.title ?? v.folder, src: v.src })))}>
       <div class="row">
         <div class="gut">figure</div>
@@ -229,7 +246,21 @@ if (latest) latest.latest = true;
     // A figure is drawn when its section is first opened, not before.
     const ready = new WeakSet();
     function initGroup(group) {
-      for (const section of group.querySelectorAll('section.draft')) if (!ready.has(section)) { ready.add(section); initDraft(section); }
+      for (const section of group.querySelectorAll('section.draft')) if (!ready.has(section)) { ready.add(section); ('changes' in section.dataset ? initChanges : initDraft)(section); }
+    }
+    // Before and after: the first and last versions side by side, at desktop or phone size.
+    function initChanges(section) {
+      const versions = JSON.parse(section.dataset.versions), pair = [versions[0], versions.at(-1)], board = section.querySelector('.board');
+      function show(size) {
+        for (const b of section.querySelectorAll('[data-size]')) b.classList.toggle('on', b.dataset.size === size);
+        board.className = 'board pair';
+        board.dataset.size = size;
+        const cells = pair.map((v) => cell(v.title, ''));
+        board.replaceChildren(...cells.map((x) => x.c));
+        pair.forEach((v, i) => draw(cells[i].host, v.src, section.dataset.figure, size === 'phone'));
+      }
+      section.addEventListener('click', (e) => { const b = e.target.closest('button[data-size]'); if (b) show(b.dataset.size); });
+      show(section.dataset.changes);
     }
     function initDraft(section) {
       const figure = section.dataset.figure;
@@ -390,6 +421,12 @@ if (latest) latest.latest = true;
   .board.grid[data-size="phone"] { grid-template-columns: repeat(auto-fill, 350px); justify-content: center; }
   .board.pair { grid-template-columns: 1fr 1fr; }
   .board.pair[data-size="phone"] { grid-template-columns: 350px 350px; justify-content: center; }
+  /* Before and after: at the post's size, one above the other when the window is too narrow for both. */
+  .changes ul { margin: 0 0 12px; padding-left: 1.2em; font-size: 15.5px; line-height: 1.55; }
+  .changes .board.pair { grid-template-columns: repeat(2, minmax(0, 660px)); justify-content: center; }
+  .changes .board.pair[data-size="phone"] { grid-template-columns: 350px 350px; }
+  @media (max-width: 1080px) { .changes .board.pair { grid-template-columns: minmax(0, 660px); } }
+  @media (max-width: 780px) { .changes .board.pair[data-size="phone"] { grid-template-columns: 350px; } }
   .board.flip { grid-template-columns: minmax(0, 760px); justify-content: center; }
   .board.flip[data-size="phone"] { grid-template-columns: 350px; }
   :global(.board .cell-head) { display: flex; gap: 8px; align-items: baseline; font: 12.5px/1.3 var(--mono); color: var(--c-soft); margin: 0 0 6px; }
