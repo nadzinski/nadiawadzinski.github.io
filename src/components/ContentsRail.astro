@@ -1,0 +1,44 @@
+---
+// The post's sections, beside the text in wide windows, staying in view with
+// the one being read marked. Shown from 1300px up (.reading in global.css);
+// below that the contents drop from the header (ContentsMenu.astro).
+interface Props { sections: { slug: string; text: string }[] }
+const { sections } = Astro.props;
+---
+<nav class="rail" aria-label="Sections">
+  {sections.map((s) => <a href={`#${s.slug}`}>{s.text}</a>)}
+</nav>
+
+<script>
+  const rail = document.querySelector<HTMLElement>('.rail');
+  if (rail) {
+    const links = [...rail.querySelectorAll('a')];
+    const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+    let now = -1, waiting = false;
+    const update = () => {
+      waiting = false;
+      if (!rail.offsetParent) return;
+      const line = innerHeight * .3;
+      const at = Math.max(0, heads.findLastIndex((h) => h && h.getBoundingClientRect().top < line));
+      if (at === now) return;
+      links[now]?.removeAttribute('aria-current');
+      links[now = at].setAttribute('aria-current', 'true');
+      // Keep it in view if the list itself scrolls (never the page).
+      const a = links[at], up = a.offsetTop - rail.scrollTop, over = up + a.offsetHeight - rail.clientHeight;
+      if (up < 30) rail.scrollTop += up - 30; else if (over > -30) rail.scrollTop += over + 30;
+    };
+    const soon = () => { if (!waiting) { waiting = true; requestAnimationFrame(update); } };
+    addEventListener('scroll', soon, { passive: true });
+    addEventListener('resize', soon);
+    update();
+  }
+</script>
+
+<style>
+  .rail { position: sticky; top: 32px; max-height: calc(100vh - 64px); overflow-y: auto; scrollbar-width: none; margin-top: 45px; /* the first name level with the post's first heading */ border-left: 1px solid var(--c-rule); font-size: 13.5px; line-height: 1.38; }
+  .rail::-webkit-scrollbar { display: none; }
+  .rail a { display: block; padding: 5px 0 5px 13px; margin-left: -1px; border-left: 2px solid transparent; text-decoration: none; color: var(--c-mute); text-wrap: pretty; }
+  .rail a:first-child { padding-top: 1px; }
+  .rail a:hover { color: var(--c-accent); }
+  .rail a[aria-current] { color: var(--c-ink); border-left-color: var(--c-accent); }
+</style>

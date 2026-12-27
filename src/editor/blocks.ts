@@ -37,7 +37,12 @@ const indentOf = (line: string) => line.search(/\S/);
 /** A heading's line. `##` alone is one too: it renders as an empty heading. */
 const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 
-export interface Note { start: number; end: number; kind: 'margin' | 'footnote' | 'ref'; body: string }
+/** `words`: what a margin note is about, `[^margin "these words": …]`. */
+export interface Note { start: number; end: number; kind: 'margin' | 'footnote' | 'ref'; body: string; words?: string }
+/** How a note starts (also NOTE in src/lib/markdown-post.mjs). Groups: 1 margin, 2 or 3 its words, 4 footnote. */
+const NOTE_START = String.raw`\[\^(?:(margin)(?:[ \t]+(?:"([^"\n]+)"|“([^”\n]+)”))?|(footnote)):[ \t]*`;
+/** The start of a margin note, with its words if it has any. */
+export const marginStart = (words?: string) => `[^margin${words ? ` "${words}"` : ''}: `;
 
 /**
  * The notes written in a block, in order: [^margin: …] and [^footnote: …]
@@ -46,10 +51,10 @@ export interface Note { start: number; end: number; kind: 'margin' | 'footnote' 
  */
 export function scanNotes(md: string): Note[] {
   const out: Note[] = [];
-  const re = /\[\^(?:(margin|footnote):[ \t]*|([^\]\s]+)\](?!:))/gi;
+  const re = new RegExp(String.raw`${NOTE_START}|\[\^([^\]\s]+)\](?!:)`, 'gi');
   let m: RegExpExecArray | null;
   while ((m = re.exec(md))) {
-    if (m[2]) { out.push({ start: m.index, end: re.lastIndex, kind: 'ref', body: m[2] }); continue; }
+    if (m[5]) { out.push({ start: m.index, end: re.lastIndex, kind: 'ref', body: m[5] }); continue; }
     let depth = 0;
     let k = re.lastIndex;
     for (; k < md.length; k++) {
@@ -57,7 +62,7 @@ export function scanNotes(md: string): Note[] {
       else if (md[k] === ']' && depth-- === 0) break;
     }
     if (k >= md.length) continue; // unclosed: the page shows it as written
-    out.push({ start: m.index, end: k + 1, kind: m[1].toLowerCase() as Note['kind'], body: md.slice(re.lastIndex, k) });
+    out.push({ start: m.index, end: k + 1, kind: m[1] ? 'margin' : 'footnote', body: md.slice(re.lastIndex, k), ...(m[1] && (m[2] ?? m[3]) ? { words: (m[2] ?? m[3]).trim() } : {}) });
     re.lastIndex = k + 1;
   }
   return out;
@@ -166,14 +171,14 @@ export function sourceBlocks(text: string): SourceBlock[] {
     const body = buf.join('\n');
     const raw = buf[0];
     const fig = first.match(/^::figure\[([a-z0-9-]+)\]/i);
-    const note = first.match(/^\[\^(margin|footnote):\s*/i);
+    const note = first.match(new RegExp('^' + NOTE_START, 'i'));
     let kind: BlockKind = 'text';
     let key: string;
     if (fig) { kind = 'figure'; key = fig[1].toLowerCase(); }
     else if (note) {
-      kind = note[1].toLowerCase() as BlockKind;
+      kind = note[1] ? 'margin' : 'footnote';
       // Links count by their text, as in plain(): the page doesn't show their URLs.
-      const text = body.replace(/^\s*\[\^(?:margin|footnote):\s*/i, '').replace(/\]\s*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
+      const text = body.replace(new RegExp(String.raw`^\s*${NOTE_START}\s*`, 'i'), '').replace(/\]\s*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
       key = keyOf(withMathText(text));
     }
     else if (/^(```|~~~)/.test(first)) { kind = 'code'; key = squash(buf.slice(1).join('\n')).slice(0, KEY); }

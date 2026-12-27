@@ -76,7 +76,7 @@ main.dragging iframe { pointer-events: none; }
 <main id="main">
   <textarea id="src" spellcheck="true" aria-label="Markdown source"></textarea>
   <div class="divider" id="divider" title="Drag to resize"></div>
-  <div class="preview" id="pane"><iframe id="view" title="Preview"></iframe><span class="hint" id="hint">Double-click a block to find it in the source</span></div>
+  <div class="preview" id="pane"><iframe id="view" name="side-by-side" title="Preview"></iframe><span class="hint" id="hint">Double-click a block to find it in the source</span></div>
 </main>
 <script type="module">
 import { sourceBlocks, renderedKey, matches } from '/src/editor/blocks.ts';

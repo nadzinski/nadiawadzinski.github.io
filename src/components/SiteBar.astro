@@ -7,7 +7,7 @@ const { back } = Astro.props;
 ---
 <header class="site row">
   <a href="/" aria-label="Home"><Image src={avatar} alt="" width={36} height={36} densities={[1, 2]} /></a>
-  <div class="bar"><a href="/">Nadia Wadzinski</a>{back && <a class="back" href={back.href}>{back.label}</a>}</div>
+  <div class="bar"><a href="/">Nadia Wadzinski</a>{back && <a class="back" href={back.href}>{back.label}</a>}<slot /></div>
 </header>
 
 <style>

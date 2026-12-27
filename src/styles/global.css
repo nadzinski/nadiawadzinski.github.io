@@ -4,6 +4,7 @@
   --c-rule: #dcdad3; --c-faint: #eae9e3; --c-accent: #353b9e; --c-code: #eeede8;
   --c-uline: #bdbfd8; --c-sel: #e2e2f0; --c-str: #8a3b6e; --c-fig: #fbfbf9;
   --c-accmid: #6f74c4; --c-acclt: #b8bae0; --c-tree: #cbcac2;
+  --c-tint: #eaeaf1; /* behind the words of an open margin note */
   /* Token colours, for figures that show where mixed information came from (her uses the accent).
      Picked by measured distance under simulated colour blindness, with a dark/pale pairing for the
      pairs red-green colour blindness merges; figures also give each token its own hatch direction. */
@@ -20,6 +21,7 @@
     --c-rule: #2b303c; --c-faint: #1d212b; --c-accent: #9ea8ff; --c-code: #1b1f29;
     --c-uline: #4d548a; --c-sel: #2f3566; --c-str: #e39ac4; --c-fig: #191d26;
     --c-accmid: #6d76c9; --c-acclt: #3d4370; --c-tree: #3a4050;
+    --c-tint: #1f233b;
     --c-t-alice: #f2805a; --c-t-found: #7fd69a; --c-t-old: #f7b8d8; --c-t-notebook: #f5dc7a;
     color-scheme: dark;
   }
@@ -71,6 +73,25 @@ img { max-width: 100%; }
 .row { display: grid; grid-template-columns: var(--gutter) minmax(0, 660px); column-gap: var(--gap); }
 .gut { font-family: var(--mono); font-size: 13px; color: var(--c-mute); padding-top: 3px; }
 p { margin: 0 0 1em; }
+
+/* Posts. The text and its margin notes sit in the middle of the window as one
+   block, with no empty column on the left. From 1024px the notes have their own
+   column on the right (prose.css); below that the text is centred alone. */
+:root { --note-gap: 40px; --note-width: 230px; }
+.wrap.reading { max-width: 724px; }
+.reading .row { grid-template-columns: minmax(0, 660px); }
+.reading .row > :is(.gut, .side, div:first-child:empty) { display: none; }
+.reading header.site.row { grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
+@media (max-width: 820px) { .wrap.reading { max-width: 700px; } }
+@media (min-width: 1024px) { .wrap.reading { max-width: calc(660px + var(--note-gap) + var(--note-width) + 64px); } }
+/* From 1300px there's room for a third column: the contents, on the left (ContentsRail.astro). */
+@media (min-width: 1300px) {
+  .wrap.reading { max-width: calc(200px + 48px + 660px + var(--note-gap) + var(--note-width) + 64px); }
+  .reading .row:not(.site) { grid-template-columns: 200px minmax(0, 660px); column-gap: 48px; }
+  .reading .row > :is(.gut, .side, div:first-child:empty) { display: block; }
+  .reading nav.toc { display: none; }
+  .reading .body { padding-top: 10px; } /* no list between the title and the text, so less space */
+}
 
 /* One-line section links */
 nav.toc { padding: 14px 0 15px; border-bottom: 1px solid var(--c-rule); }

@@ -32,6 +32,12 @@
    is in, its static SVGs stay in the page for print, and print instead of it. */
 @media screen { .prose .fig-art.live > :not(.fig-live) { display: none; } }
 @media print { .prose .fig-art.live > .fig-live { display: none; } }
+/* "try it! it's interactive!" beside a live figure, on the side its controls are on. */
+.prose .try-it { height: 42px; line-height: 0; pointer-events: none; }
+.prose .try-it svg { display: block; width: auto; height: 42px; overflow: visible; border: 0; background: none; }
+.prose .try-it.above { margin: -10px 0 4px; }
+.prose .try-it.below { margin: 4px 0 -8px; }
+@media print { .prose .try-it { display: none; } }
 /* The primer's interactive runtime (its shared/book.css). The drawing takes the
    figure frame from `.prose figure svg` above. */
 .prose .pen-widget { position: relative; }
@@ -44,15 +50,18 @@
 .prose .fig-missing b { font-weight: 500; color: var(--c-accent); }
 .prose .fig-missing code { background: none; padding: 0; font-size: inherit; color: var(--c-ink); }
 
-/* [^margin: …]: to the right of the passage when the window has room for it
-   (the column ends 872px into the 1000px page, so 1220px and up); below it otherwise. */
+/* [^margin: …]: to the right of the passage in a post, from 1024px up (the
+   columns are in global.css, .reading). Otherwise a script turns notes into
+   marks that open a panel (margin-notes.css); without it, and in print, they go
+   below the passage. The 1024px is also in global.css, margin-notes.css,
+   src/scripts/margin-notes.ts, src/components/BackToTop.astro and src/editor/live.ts. */
 .prose .noted { position: relative; }
 .prose .margin-notes { margin: -.35em 0 1.1em; padding: 1px 0 1px 14px; border-left: 2px solid var(--c-rule);
   font-size: 14.5px; line-height: 1.5; color: var(--c-soft); }
 .prose .margin-notes p { margin: 0 0 .8em; }
-@media (min-width: 1220px) {
-  .prose .margin-notes { position: absolute; top: 5px; left: calc(100% + 32px); width: 190px;
-    margin: 0; padding: 0; border: 0; font-size: 13.5px; }
+@media (min-width: 1024px) {
+  .reading .prose .margin-notes { position: absolute; top: 3px; left: calc(100% + var(--note-gap)); width: var(--note-width);
+    margin: 0; padding: 0; border: 0; font-size: 15px; line-height: 1.45; }
 }
 
 /* [^footnote: …] and Markdown footnotes: a small numbered marker, and the

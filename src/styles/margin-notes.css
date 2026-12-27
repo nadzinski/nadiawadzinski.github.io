@@ -1,0 +1,51 @@
+/* Margin notes below 1024px, where there's no margin to put them in: see
+   src/scripts/margin-notes.ts. Wider than that, and without JavaScript, they
+   are laid out by prose.css. */
+@media screen and (max-width: 1023.98px) {
+  html.js-notes:not(.plain-notes) .prose .margin-notes { display: none; }
+  /* Room for the braces on the right. Figures keep the full width. */
+  html.js-notes:not(.plain-notes) .prose { padding-right: 14px; }
+  html.js-notes:not(.plain-notes) .prose :is(figure, pre, .listing) { margin-right: -14px; }
+}
+
+.mn-block { position: relative; }
+/* (Longhands: older Safari ignores `text-decoration: underline dotted` whole.) */
+.mn-word { color: inherit; text-decoration-line: underline; text-decoration-style: dotted; text-decoration-color: var(--c-accmid); text-decoration-thickness: 1.6px; text-underline-offset: 4px;
+  position: relative; z-index: 1; padding: 12px 4px; margin-inline: -4px; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.mn-word:hover { color: inherit; }
+.mn-word:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -8px; }
+.mn-word > span { border-radius: 2px; transition: background-color .2s, box-shadow .2s; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mn-word[aria-expanded="true"] { text-decoration-style: solid; text-decoration-color: var(--c-accent); }
+/* The tint spreads up and down only: at the sides it would cover the punctuation. */
+.mn-word[aria-expanded="true"] > span { background: var(--c-tint); box-shadow: 0 3px var(--c-tint), 0 -3px var(--c-tint); }
+
+.mn-brace { position: absolute; right: -27px; width: 14px; margin: 0; padding: 0; border: 0; background: none; color: var(--c-accent); line-height: 0; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.mn-brace::after { content: ""; position: absolute; right: -5px; top: 50%; width: 44px; height: max(44px, 100%); transform: translateY(-50%); }
+.mn-brace:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 3px; }
+.prose .mn-brace svg { display: block; width: 14px; height: auto; border: 0; background: none; overflow: visible; }
+.mn-brace path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: stroke-width .2s; }
+.mn-brace[data-on] path { stroke-width: 2.5; }
+
+.mn-panel { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 620px; max-height: 50vh; max-height: 50dvh; display: flex; flex-direction: column;
+  background: var(--c-fig); border: 1px solid var(--c-rule); border-bottom: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 34px rgb(20 23 31 / .16);
+  transform: translateY(105%); visibility: hidden; transition: transform .28s cubic-bezier(.25,.85,.3,1), visibility 0s .28s; }
+.mn-panel[data-open="true"] { transform: none; visibility: visible; transition: transform .28s cubic-bezier(.25,.85,.3,1), visibility 0s; }
+.mn-bar { position: relative; flex: none; display: flex; align-items: center; height: 46px; padding: 6px 8px 0; touch-action: none; }
+.mn-grab { position: absolute; left: 50%; top: 7px; width: 34px; height: 4px; margin-left: -17px; border-radius: 2px; background: var(--c-tree); }
+.mn-button { appearance: none; -webkit-appearance: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--c-accent); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.mn-button:disabled { opacity: .28; cursor: default; }
+.mn-button:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -6px; border-radius: 8px; }
+.mn-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mn-close { margin-left: auto; color: var(--c-mute); }
+.mn-close svg { width: 16px; height: 16px; }
+.mn-count { min-width: 62px; text-align: center; font: 500 12px/1 var(--mono); color: var(--c-mute); }
+.mn-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: break-word; outline: none;
+  padding: 0 20px calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 14.5px; line-height: 1.52; color: var(--c-ink); }
+.mn-body[data-more] { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), transparent); mask-image: linear-gradient(#000 calc(100% - 44px), transparent); }
+html[data-note-open] .to-top { opacity: 0; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) { .mn-panel, .mn-panel[data-open="true"], .mn-word > span, .mn-brace path { transition: none; } }
+/* On paper the notes go back under their passages. */
+@media print { .mn-brace, .mn-panel { display: none; } .mn-word { text-decoration-line: none; } }

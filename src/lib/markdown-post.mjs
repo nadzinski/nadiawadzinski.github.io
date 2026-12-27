@@ -5,6 +5,7 @@
 //   ::figure[latency-chart] Caption text.     …with a caption (numbered "Figure N.")
 //   Some text.[^margin: An aside.]           a margin note beside the paragraph
 //   [^margin: An aside.]                     on its own: a note on the paragraph before
+//   [^margin "some words": An aside.]        a note about those words, in that paragraph or elsewhere in its section
 //   Some text.[^footnote: A reference.]      a numbered note at the end of the post
 //   The vectors $q_i$ and $k_j$.              inline maths (see math.mjs)
 //   $$q_i = W_Q x_i$$                        a formula on its own line (own paragraph)
@@ -18,8 +19,9 @@
 import { MATH, DISPLAY, texOf, mathNode } from './math.mjs';
 
 const FIGURE = /^::figure\[([a-z0-9-]+)\][ \t]*/i;
-const NOTE = /\[\^(margin|footnote):[ \t]*/i;
-const USES_EXTRAS = new RegExp(String.raw`^::figure\[|\[\^(margin|footnote):|` + MATH.source, 'im');
+/** Groups: 1 margin, 2 or 3 the words it's about, 4 footnote. The editor reads the same form: scanNotes() in src/editor/blocks.ts. */
+const NOTE = /\[\^(?:(margin)(?:[ \t]+(?:"([^"\n]+)"|“([^”\n]+)”))?|(footnote)):[ \t]*/i;
+const USES_EXTRAS = new RegExp(String.raw`^::figure\[|\[\^(margin|footnote)\b|` + MATH.source, 'im');
 
 const el = (type, hName, hProperties, children = []) => ({ type, data: { hName, hProperties }, children });
 const isBlank = (nodes) => nodes.every((n) => n.type === 'text' && !n.value.trim());
@@ -92,21 +94,37 @@ function splitNotes(children, footnote) {
     if (!closed) { out.push(node, ...consumed); continue; }
     if (m.index > 0) out.push({ type: 'text', value: node.value.slice(0, m.index) });
     trimEnd(body);
-    if (m[1].toLowerCase() === 'footnote') out.push(footnote(body));
-    else margins.push(body);
+    if (m[4]) out.push(footnote(body));
+    else margins.push({ body, words: (m[2] ?? m[3])?.trim() });
   }
   return { out, margins };
 }
 
-/** Margin notes sit beside their passage; footnotes become ordinary Markdown footnotes. */
-export function transformNotes(tree) {
+/** Curly quotes and apostrophes count as straight ones: the page shows them curly however they're typed. */
+const straight = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ');
+const texts = (node) => (node.type === 'text' ? [node.value] : (node.children ?? []).flatMap(texts));
+
+/**
+ * Margin notes sit beside their passage; footnotes become ordinary Markdown footnotes.
+ * The words a note is about go on its paragraph as data-words, for src/scripts/margin-notes.ts
+ * to find. `lost(words)` is told of words that aren't in the note's section.
+ */
+export function transformNotes(tree, lost = () => {}) {
   const definitions = [];
   const footnote = (body) => {
     const identifier = `note-${definitions.length + 1}`;
     definitions.push({ type: 'footnoteDefinition', identifier, label: identifier, children: [{ type: 'paragraph', children: body }] });
     return { type: 'footnoteReference', identifier, label: identifier };
   };
-  const aside = (margins) => el('marginNotes', 'aside', { className: ['margin-notes'] }, margins.map((b) => ({ type: 'paragraph', children: b })));
+  // A div, not an aside: Firefox's reader view takes asides out.
+  const aside = (margins) => el('marginNotes', 'div', { className: ['margin-notes'], role: 'note' },
+    margins.map(({ body, words }) => el('marginNote', 'p', words ? { dataWords: words } : {}, body)));
+  let section = [], wanted = []; // the text since the last heading, and the words its notes are about
+  const endSection = () => {
+    for (const words of wanted) if (!section.some((t) => straight(t).includes(straight(words)))) lost(words);
+    section = [];
+    wanted = [];
+  };
   const attach = (node, margins) => {
     if (node.type === 'noted') { node.children[1].children.push(...aside(margins).children); return node; }
     return el('noted', 'div', { className: ['noted'] }, [node, aside(margins)]);
@@ -114,6 +132,7 @@ export function transformNotes(tree) {
   const visit = (parent) => {
     const kept = [];
     for (const node of parent.children) {
+      if (node.type === 'heading') endSection();
       if (node.type !== 'paragraph') {
         if (isContainer(node)) visit(node);
         kept.push(node);
@@ -121,6 +140,8 @@ export function transformNotes(tree) {
       }
       const { out, margins } = splitNotes(node.children, footnote);
       node.children = out;
+      section.push(...out.flatMap(texts));
+      wanted.push(...margins.flatMap((m) => m.words ?? []));
       if (!margins.length) kept.push(node);
       // A note on its own line belongs to the passage before it.
       else if (isBlank(out)) kept.push(kept.length ? attach(kept.pop(), margins) : aside(margins));
@@ -129,6 +150,7 @@ export function transformNotes(tree) {
     parent.children = kept;
   };
   visit(tree);
+  endSection();
   tree.children.push(...definitions);
 }
 
@@ -178,7 +200,7 @@ export const postExtras = {
     if (!USES_EXTRAS.test(ctx.source)) return;
     const tree = JSON.parse(JSON.stringify(root));
     transformFigures(tree);
-    transformNotes(tree);
+    transformNotes(tree, (words) => console.warn(`[margin note] “${words}” isn't in the note's section, so the note marks its whole paragraph.${ctx.fileURL ? ` (${String(ctx.fileURL).split('/').pop()})` : ''}`));
     transformMath(tree);
     ctx.replaceNode(root, tree);
   },

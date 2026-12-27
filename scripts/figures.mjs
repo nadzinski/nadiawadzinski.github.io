@@ -12,7 +12,8 @@
 // this site's palette so they switch to dark mode with the rest of the page
 // (see global.css). The SVGs are committed, so building the site never needs
 // the primer. Rerun this after changing a drawing. Posts embed a figure with
-// ::figure[name].
+// ::figure[name]. (src/figures/notes is no post: it has the note that stands by
+// interactive figures, and says in `targets` which versions to draw.)
 //
 // Interactive figures. A figure can also be live: index.mjs then exports
 // `widgets`, mapping its name to a mount module (path relative to index.mjs)
@@ -142,7 +143,7 @@ for (const post of (await readdir(own, { withFileTypes: true })).filter((d) => d
   const figures = await mod.default({ kit, load, style });
   for (const [name, draw] of Object.entries(figures)) {
     if (names.length && !names.includes(name)) continue;
-    for (const target of ['reading', 'phone']) {
+    for (const target of mod.targets ?? ['reading', 'phone']) {
       const svg = draw(target, `${name}-${target}`);
       await writeFile(resolve(own, post, `${name}-${target}.svg`), svg + '\n', 'utf8');
       written++;

@@ -1,6 +1,9 @@
 ---
 // A small "back to top" button. It appears once you've scrolled a little way
 // down the page and hides again near the top. No sticky header, no library.
+// On posts in narrow windows it would sit on the margin notes' braces (see
+// src/scripts/margin-notes.ts) and there's a bar with the contents, so there it
+// shows only after a real move upwards, and never over an open note or list.
 ---
 <button class="to-top" type="button" aria-label="Back to top" data-show="false" inert>
   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -11,6 +14,10 @@
   const btn = document.querySelector<HTMLButtonElement>('.to-top');
   if (btn) {
     let ticking = false;
+    const narrow = matchMedia('(max-width: 1299.98px)');
+    const post = !!document.querySelector('.contents-bar');
+    let last = window.scrollY;
+    let moved = 0; // how far in one direction, without turning back
 
     const set = (show: boolean) => {
       if ((btn.dataset.show === 'true') === show) return;
@@ -20,8 +27,14 @@
 
     const update = () => {
       ticking = false;
-      // Show after scrolling roughly a third of a screen down.
-      set(window.scrollY > Math.min(300, window.innerHeight * 0.35));
+      const by = window.scrollY - last, jump = Math.abs(by) > window.innerHeight || document.documentElement.hasAttribute('data-gliding'); // on the way to a section picked from the contents (contents.ts)
+      last = window.scrollY;
+      moved = jump ? 0 : Math.sign(by) === Math.sign(moved) ? moved + by : by;
+      // Show after scrolling roughly a third of a screen down. Once it's there it
+      // takes going back a good bit further to hide it, so it never flickers.
+      const on = btn.dataset.show === 'true', from = Math.min(300, window.innerHeight * 0.35);
+      const far = window.scrollY > (on ? from * 0.4 : from);
+      set(far && (!post || !narrow.matches || (!jump && (on ? moved < 30 : moved < -40))));
     };
 
     window.addEventListener('scroll', () => {
@@ -59,6 +72,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   .to-top[data-show="true"] { opacity: 1; transform: none; }
+  :global(html[data-contents-open]) .to-top { opacity: 0; pointer-events: none; }
   .to-top:hover { color: var(--c-accent); border-color: var(--c-accent); }
   .to-top:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { .to-top { transition: none; } }

@@ -1,0 +1,21 @@
+---
+// Margin notes on narrow screens (src/scripts/margin-notes.ts). The post page
+// includes this only when the post has some, before the article, so that the
+// notes are hidden from the first paint and nothing jumps when the script
+// starts. If it hasn't started a few seconds after the page has loaded, the
+// notes come back into the text.
+import '../styles/margin-notes.css';
+---
+<script is:inline>
+  (function (root) {
+    root.classList.add('js-notes');
+    addEventListener('load', function () {
+      setTimeout(function () { if (!root.classList.contains('notes-ready')) root.classList.remove('js-notes'); }, 4000);
+    });
+  })(document.documentElement);
+</script>
+<script>
+  import { marginNotes } from '../scripts/margin-notes';
+  const prose = document.querySelector<HTMLElement>('.prose.post');
+  if (prose) marginNotes(prose);
+</script>

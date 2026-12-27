@@ -1,0 +1,65 @@
+/* A post's contents below 1300px: the header's button, the bar that comes in
+   once the title has gone, and the list they drop. See src/scripts/contents.ts.
+   Wider than that the contents are beside the text (ContentsRail.astro). */
+.contents-bar, .contents-button.in-header, header.site .contents-drop { display: none; }
+
+@media screen and (max-width: 1299.98px) {
+  html.js-contents .reading nav.toc { display: none; } /* the plain list, for readers without JavaScript */
+  html.js-contents .reading .body { padding-top: 8px; }
+  html.js-contents .prose h2 { scroll-margin-top: 66px; } /* clear of the bar */
+
+  html.js-contents .contents-bar { display: block; }
+  html.js-contents .contents-button.in-header, html.js-contents header.site .contents-drop { display: flex; }
+  html.js-contents header.site { position: relative; z-index: 44; }
+  html.js-contents header.site .bar { flex-wrap: nowrap; align-items: center; }
+  html.js-contents header.site .bar > a:first-child { margin-right: auto; }
+  /* The live editor has its own bars. */
+  html.le-live .contents-bar, html.le-live .contents-button.in-header { display: none; }
+}
+
+.contents-button { appearance: none; -webkit-appearance: none; position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 0; margin: 0; border: 0; background: none; color: var(--c-ink); font: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.contents-button::after { content: ""; position: absolute; inset: -14px -8px; }
+.contents-button:focus-visible, .contents-list a:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 3px; }
+.contents-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contents-caret { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--c-accent); transition: transform .2s; }
+[aria-expanded="true"] > .contents-caret { transform: rotate(180deg); }
+
+.contents-bar { position: fixed; z-index: 45; top: 0; left: 0; right: 0; padding-top: env(safe-area-inset-top, 0px); background: var(--c-bg); border-bottom: 1px solid var(--c-rule);
+  transform: translateY(-102%); visibility: hidden; transition: transform .22s cubic-bezier(.25,.85,.3,1), visibility 0s .22s; }
+.contents-bar[data-show="true"] { transform: none; visibility: visible; transition: transform .22s cubic-bezier(.25,.85,.3,1), visibility 0s; }
+.contents-in { position: relative; max-width: 660px; margin: 0 auto; }
+.contents-bar .contents-button { width: 100%; height: 46px; padding: 0 20px; font: 700 15px/1.3 var(--serif); }
+.contents-bar .contents-button::after { inset: 0; }
+.contents-bar .contents-caret { margin-left: auto; }
+
+/* The list hangs from the header or the bar. Its foot is the head of the notes'
+   panel (margin-notes.css) upside down: the same corners, border and handle. */
+.contents-drop { position: absolute; z-index: 1; top: 100%; left: 0; right: 0; display: flex; flex-direction: column; max-height: 70vh; max-height: 70dvh;
+  background: var(--c-fig); border: 1px solid var(--c-rule); border-top: 0; border-radius: 0 0 14px 14px; box-shadow: 0 8px 34px rgb(20 23 31 / .16);
+  visibility: hidden; opacity: 0; clip-path: inset(0 -40px 100% -40px); transition: clip-path .24s cubic-bezier(.25,.85,.3,1), opacity .12s .12s, transform .2s, visibility 0s .24s; }
+.contents-drop[data-open="true"] { visibility: visible; opacity: 1; clip-path: inset(0 -40px -50px -40px); transition: clip-path .24s cubic-bezier(.25,.85,.3,1), opacity .08s, transform .2s, visibility 0s; }
+header.site .contents-drop { left: -20px; right: -20px; }
+.contents-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 4px; position: relative; }
+.contents-scroll[data-more] { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), transparent); mask-image: linear-gradient(#000 calc(100% - 44px), transparent); }
+.contents-list { font: 400 15.5px/1.36 var(--serif); }
+.contents-list a { display: block; padding: 9px 0 9px 14px; border-left: 2px solid var(--c-rule); color: var(--c-soft); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.contents-list a[aria-current] { color: var(--c-ink); border-left-color: var(--c-accent); }
+.contents-list a:hover, .contents-list a:active { color: var(--c-accent); }
+/* "Top of the post" stays at the head of the list; the names fade out under it. */
+.contents-list a.contents-top { position: sticky; top: 0; z-index: 1; padding-top: 15px; background: var(--c-fig); font: 500 12.5px/1.6 var(--mono); color: var(--c-mute); }
+.contents-list a.contents-top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 20px; background: linear-gradient(var(--c-fig), transparent); pointer-events: none; }
+.contents-grip { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 100%; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.contents-grip::before { content: ""; position: absolute; left: 50%; bottom: 7px; width: 34px; height: 4px; margin-left: -17px; border-radius: 2px; background: var(--c-tree); }
+.contents-grip::after { content: ""; position: absolute; inset: -8px 0 -14px; }
+
+@media (min-width: 700px) {
+  .contents-bar .contents-button { width: auto; padding: 0; }
+  .contents-bar .contents-button::after { inset: 0 -12px; }
+  .contents-bar .contents-caret { margin-left: 0; }
+  .contents-bar .contents-drop { left: -20px; right: auto; width: 420px; }
+  header.site .contents-drop { left: auto; right: -20px; width: 420px; }
+}
+@media (min-width: 1024px) { .contents-in { max-width: calc(660px + var(--note-gap) + var(--note-width)); } }
+@media print { .contents-bar, header.site .contents-button, header.site .contents-drop { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { .contents-bar, .contents-bar[data-show], .contents-drop, .contents-drop[data-open], .contents-caret { transition: none; } }

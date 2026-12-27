@@ -1,0 +1,42 @@
+---
+// The contents of a post below 1300px: a bar that comes in once the title has
+// scrolled away, naming the section being read, with the list of sections in a
+// drop-down (src/scripts/contents.ts). The header's Contents button is
+// ContentsButton.astro; the script gives it a copy of the list. Comes before
+// the article, so the plain list under the title is hidden from the first
+// paint; it comes back if the script hasn't started a few seconds after the
+// page has loaded.
+import '../styles/contents.css';
+interface Props { sections: { slug: string; text: string }[] }
+const { sections } = Astro.props;
+---
+<script is:inline>
+  (function (root) {
+    root.classList.add('js-contents');
+    addEventListener('load', function () {
+      setTimeout(function () { if (!root.classList.contains('contents-ready')) root.classList.remove('js-contents'); }, 4000);
+    });
+  })(document.documentElement);
+</script>
+<div class="contents-bar" data-show="false" inert>
+  <div class="contents-in">
+    <button class="contents-button" type="button" aria-expanded="false" aria-label="Contents">
+      <span class="contents-now"></span>
+      <svg class="contents-caret" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 7.4C6.5 9.1 8.3 10.8 10.1 12.8C11.8 10.9 13.6 9.2 15.5 7.3" /></svg>
+    </button>
+    <div class="contents-drop" data-open="false" inert>
+      <nav class="contents-scroll contents-list" aria-label="Contents">
+        <a class="contents-top" href="#">↑ Top of the post</a>
+        {sections.map((s) => <a href={`#${s.slug}`}>{s.text}</a>)}
+      </nav>
+      <button class="contents-grip" type="button" aria-label="Close the contents"></button>
+    </div>
+  </div>
+</div>
+<script>
+  import { contentsMenu } from '../scripts/contents';
+  const bar = document.querySelector<HTMLElement>('.contents-bar');
+  const header = document.querySelector<HTMLElement>('header.site');
+  const opener = document.querySelector<HTMLButtonElement>('.contents-button.in-header');
+  if (bar && header && opener) contentsMenu(bar, header, opener);
+</script>

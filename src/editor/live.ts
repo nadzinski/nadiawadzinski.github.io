@@ -41,7 +41,7 @@
 // those keys are handled here (see "Beside blocks that aren't edited as they
 // look"), and settle() puts right anything of the kind that still happens.
 
-import { sourceBlocks, align, bodyStart, sameText, scanNotes, withoutNotes, squash, notesIn, loneFootnote, firstWords, listOf, listMarkdown, TAG, type SourceBlock, type Note } from './blocks';
+import { sourceBlocks, align, bodyStart, sameText, scanNotes, marginStart, withoutNotes, squash, notesIn, loneFootnote, firstWords, listOf, listMarkdown, TAG, type SourceBlock, type Note } from './blocks';
 import { MATH, DISPLAY, mathHTML } from '../lib/math.mjs';
 
 const H = { 'x-local-edit': '1' };
@@ -77,8 +77,8 @@ const css = `
 .le-live .le-item-note > span { display: block; margin: .4em 0 .8em; padding: 1px 0 1px 14px; border-left: 2px solid var(--c-rule); font-size: 14.5px; line-height: 1.5;
   color: var(--c-soft); outline: none; caret-color: var(--c-accent); }
 .le-live .le-item-note > span:empty::before { content: "Margin note"; color: var(--c-mute); }
-@media (min-width: 1220px) {
-  .le-live .le-item-note > span { position: absolute; top: 5px; left: calc(100% + 32px); width: 190px; margin: 0; padding: 0; border: 0; font-size: 13.5px; }
+@media (min-width: 1024px) {
+  .le-live .le-item-note > span { position: absolute; top: 3px; left: calc(100% + var(--note-gap)); width: var(--note-width); margin: 0; padding: 0; border: 0; font-size: 15px; line-height: 1.45; }
 }
 .le-note-add { position: absolute; z-index: 45; font: 500 11px/1 var(--mono); letter-spacing: .02em; color: var(--c-accent); background: var(--c-bg);
   border: 1px dashed var(--c-acclt); border-radius: 2px; padding: 4px 7px; cursor: pointer; }
@@ -158,7 +158,7 @@ function kindOf(u: HTMLElement, block: SourceBlock | undefined, md: string): Kin
     return u.matches('figure[data-figure]') && !unsafe(caption) && (shown ? sameText(caption, shown) : !caption.trim()) ? 'figure' : 'markdown';
   }
   if (u.closest('.margin-notes')) {
-    const body = md.replace(/^\s*\[\^margin:\s*/i, '').replace(/\]\s*$/, '');
+    const body = marginNoteBody(md.trim()) ?? '';
     return block.kind === 'margin' && !unsafe(body) && sameText(body, u) ? 'note' : 'markdown';
   }
   // Footnotes are fine (each marker keeps its Markdown), and so are margin notes in list items; one inside a paragraph isn't.
@@ -235,7 +235,7 @@ function toMarkdown(u: HTMLElement, kind: Kind, sup?: SupFn, asWritten?: (li: El
     const caption = u.querySelector('figcaption');
     return `::figure[${u.dataset.figure}]` + (caption && line(caption) ? ' ' + line(caption) : '');
   }
-  if (kind === 'note') return line(u) ? `[^margin: ${line(u)}]` : '';
+  if (kind === 'note') return line(u) ? `${marginStart(u.dataset.words)}${line(u)}]` : '';
   const t = u.tagName;
   if (/^H[1-6]$/.test(t)) return line(u, sup) ? '#'.repeat(Number(t[1])) + ' ' + line(u, sup) : '';
   if (t === 'UL' || t === 'OL') {
@@ -282,7 +282,7 @@ function marginNoteBody(md: string) {
  * note, figure, code fence or display formula. Not a footnote: one is always
  * written inside its paragraph, and on a line of its own shows only its number.
  */
-const BLOCK_LINE = /^(?:\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)|\[\^margin:|::figure\[|\s*(?:```|~~~|\$\$))/i;
+const BLOCK_LINE = /^(?:\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)|\[\^margin(?:[ \t]+[\"“][^\"”\n]+[\"”])?:|::figure\[|\s*(?:```|~~~|\$\$))/i;
 const looksLikeBlocks = (text: string) => text.split(/\r?\n/).some((l) => BLOCK_LINE.test(l));
 
 // ── Cursor position, kept across the reload after a save ──────────────────
@@ -417,6 +417,9 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   const res = await fetch(`/__edit/file?path=${encodeURIComponent(path)}`, { headers: H });
   if (!res.ok) { alert(await res.text()); return; }
   active = true;
+  // On narrow screens a script turns the notes into marks and a panel (src/scripts/margin-notes.ts): here they show in the text, as written.
+  document.documentElement.classList.add('plain-notes');
+  document.dispatchEvent(new Event('plain-notes'));
   const source = await res.text();
   const blocks = sourceBlocks(source);
   const original = (k: number) => source.slice(blocks[k].start, blocks[k].end);
@@ -565,7 +568,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
   const footnoteMarkdown: SupFn = (marker) => {
     if (marker.dataset.leNote !== undefined) {
       const { source, looked } = noteMarks[Number(marker.dataset.leNote)], text = marker.firstElementChild;
-      return text?.innerHTML === looked ? source : text && line(text) ? keepTypography(source, `[^margin: ${line(text)}]`) : '';
+      return text?.innerHTML === looked ? source : text && line(text) ? keepTypography(source, `${marginStart(scanNotes(source)[0]?.words)}${line(text)}]`) : '';
     }
     const known = markerSource.get(marker);
     const li = noteFor(marker);
@@ -746,7 +749,7 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     const wrap = host.parentElement;
     if (wrap?.classList.contains('noted') && wrap.firstElementChild === host) return wrap.querySelector<HTMLElement>(':scope > .margin-notes');
     if (!make) return null;
-    const w = el('div', { className: 'noted' }), aside = el('aside', { className: 'margin-notes', contentEditable: 'false' });
+    const w = el('div', { className: 'noted' }), aside = el('div', { className: 'margin-notes', contentEditable: 'false' });
     host.replaceWith(w);
     w.append(host, aside);
     return aside;
@@ -858,12 +861,12 @@ export async function enterLive(article: HTMLElement, resume?: Caret) {
     addFor = host;
     document.body.append(addBtn);
     const hr = host.getBoundingClientRect(), aside = asideFor(host, false), ar = aside?.getBoundingClientRect();
-    const wide = !!aside ? getComputedStyle(aside).position === 'absolute' : innerWidth >= 1220;
+    const wide = !!aside ? getComputedStyle(aside).position === 'absolute' : innerWidth >= 1024;
     // Under its paragraph a note runs the column's width: put the button beside the column if there's room.
     const roomRight = hr.right + 10 + addBtn.offsetWidth < innerWidth - 8;
     const top = wide ? (ar && ar.height ? ar.bottom + 8 : hr.top + 3)
       : roomRight ? (ar && ar.height ? ar.bottom - addBtn.offsetHeight : hr.top + 3) : (ar && ar.height ? ar.bottom : hr.bottom) + 2;
-    const left = wide ? hr.right + 32 : roomRight ? hr.right + 10 : hr.right - addBtn.offsetWidth;
+    const left = wide ? hr.right + 40 : roomRight ? hr.right + 10 : hr.right - addBtn.offsetWidth;
     Object.assign(addBtn.style, { top: `${top + scrollY}px`, left: `${left + scrollX}px` });
   }
   function hideAdd() { addBtn.remove(); addFor = null; }

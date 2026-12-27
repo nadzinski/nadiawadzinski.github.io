@@ -42,9 +42,14 @@ Extras:
   "Not drawn yet" box; a published post with a missing drawing fails the build.
   An interactive figure is written the same way (see "Interactive figures" below).
 - **Margin notes and footnotes** use the Inference Engineering Primer's syntax:
-  `text.[^margin: An aside.]` puts the note to the right of its paragraph (below it when
-  the window is narrower than 1220px);
-  `[^margin: …]` on its own line attaches to the paragraph above. `[^footnote: …]` is
+  `text.[^margin: An aside.]` puts the note to the right of its paragraph;
+  `[^margin: …]` on its own line attaches to the paragraph above. Windows narrower than 1024px
+  have no margin, so there a brace marks the passage and opens the note in a panel. Say which
+  words the note is about, `[^margin "these words": An aside.]`, and they're underlined and the
+  brace marks their sentence; the words can be in the note's paragraph or elsewhere in its section.
+  If they're no longer there, the brace marks the whole paragraph and `npm run dev` prints a warning.
+- **Contents.** A post with more than one `##` heading gets them from its headings: beside the text
+  from 1300px, and below that from a button in the header and a bar that follows the reader. `[^footnote: …]` is
   numbered and listed at the end, as are ordinary `[^name]` footnotes. In the editors,
   ⌘⇧F adds a footnote at the cursor.
 

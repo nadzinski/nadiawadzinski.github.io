@@ -14,12 +14,39 @@
 // and mounted again in the other layout when the width crosses the breakpoint;
 // the reader's place in it (the widget's state) carries over. If a bundle fails
 // to load, the static figure stays.
+//
+// Beside each live figure stands a handwritten "try it! it's interactive!"
+// (src/figures/notes). The figure's mount says where on the element it's given:
+// data-note is "above" or "below", the side its controls are on, and
+// data-note-at starts the label of a control for the arrow to point towards.
 ---
 <script>
+  import above from '../figures/notes/try-it-above.svg?raw';
+  import below from '../figures/notes/try-it-below.svg?raw';
+
   // The breakpoint at which prose.css shows .fig-phone instead of .fig-reading.
   const PHONE = matchMedia('(max-width: 42rem)');
 
   interface Widget { mount(root: HTMLElement, options: { phone: boolean; state: object }): unknown }
+
+  const NOTES = { above, below };
+  /** The arrow's tip, from the right-hand end of the drawing. */
+  const TIP = 12;
+
+  function addNote(art: HTMLElement, host: HTMLElement, name: string) {
+    const figure = art.closest('figure')!;
+    figure.querySelector(':scope > .try-it')?.remove();
+    const side = host.dataset.note as keyof typeof NOTES | undefined;
+    if (!side || !NOTES[side]) return;
+    const note = document.createElement('div');
+    note.className = `try-it ${side}`;
+    note.innerHTML = NOTES[side].replaceAll('try-it-', `${name}-try-it-`); // its ids are used once a page
+    if (side === 'above') art.before(note); else art.after(note);
+    const at = [...host.querySelectorAll('[role="button"], [role="radio"], button')].find((e) => e.getAttribute('aria-label')?.startsWith(host.dataset.noteAt ?? ' '));
+    const box = figure.getBoundingClientRect(), width = note.firstElementChild!.getBoundingClientRect().width, to = at?.getBoundingClientRect();
+    const x = to ? to.left + to.width / 2 - box.left : box.width * .7;
+    note.style.paddingLeft = `${Math.round(Math.max(0, Math.min(box.width - width, x - width + TIP)))}px`;
+  }
 
   async function enhance(art: HTMLElement) {
     const name = art.closest<HTMLElement>('figure[data-figure]')?.dataset.figure;
@@ -50,6 +77,7 @@
       else art.append(host);
       shown = host;
       art.classList.add('live');
+      addNote(art, host, name);
     };
     show();
     PHONE.addEventListener('change', show);
