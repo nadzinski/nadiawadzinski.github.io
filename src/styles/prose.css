@@ -71,6 +71,10 @@
    below the passage. The 1024px is also in global.css, margin-notes.css,
    src/scripts/margin-notes.ts, src/components/BackToTop.astro and src/editor/live.ts. */
 .prose .noted { position: relative; }
+/* A bullet with a note is as close to the next one as a bullet without. */
+.prose li > .noted:last-child > p:first-child { margin-bottom: 0; }
+.prose li > .noted:last-child > .margin-notes { margin-top: .7em; }
+@media (min-width: 1024px) { .reading .prose li > .noted:last-child > .margin-notes { margin-top: 0; } }
 .prose .margin-notes { margin: -.35em 0 1.1em; padding: 1px 0 1px 14px; border-left: 2px solid var(--c-rule);
   font-size: 14.5px; line-height: 1.5; color: var(--c-soft); }
 .prose .margin-notes p { margin: 0 0 .8em; }
