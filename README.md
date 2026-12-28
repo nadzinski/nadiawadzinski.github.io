@@ -222,6 +222,7 @@ npm run dev              # live preview with drafts at http://localhost:4321
 npm run build            # type-check + production build into dist/ (no drafts)
 npm run preview:drafts   # production build including drafts, then serve it
 npm run figures          # redraw the primer's pen figures into src/figures/
+npm run icons            # make the other icons from public/favicon.svg
 ```
 
 ## annotated-llm

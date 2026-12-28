@@ -26,6 +26,9 @@ const blog = await hasPosts();
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     {blog && <link rel="alternate" type="application/rss+xml" title={SITE} href="/rss.xml" />}
     <meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14171f" media="(prefers-color-scheme: dark)" />

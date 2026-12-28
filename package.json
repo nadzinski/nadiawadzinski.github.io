@@ -7,7 +7,8 @@
     "build": "astro check && astro build",
     "preview": "astro preview",
     "preview:drafts": "PUBLIC_SHOW_DRAFTS=true astro build && astro preview",
-    "figures": "node scripts/figures.mjs"
+    "figures": "node scripts/figures.mjs",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.8",
