@@ -2,15 +2,39 @@
 // The post's sections, beside the text in wide windows, staying in view with
 // the one being read marked. Shown from 1300px up (.reading in global.css);
 // below that the contents drop from the header (ContentsMenu.astro).
+//
+// The small arrow above the names closes the column, and opens it again. The
+// text stays where it is. The browser remembers the choice for every post.
+// Closed, it says "Contents" at the top of the post; further down only the
+// arrow comes along, and says so when pointed at.
 interface Props { sections: { slug: string; text: string }[] }
 const { sections } = Astro.props;
 ---
-<nav class="rail" aria-label="Sections">
-  {sections.map((s) => <a href={`#${s.slug}`}>{s.text}</a>)}
-</nav>
+<div class="rail-box">
+  <button class="rail-toggle" type="button" aria-expanded="true" aria-controls="rail" aria-label="Contents" hidden>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.6 4.5C10.9 6.4 9.1 8.2 7.2 10.1C9.1 11.8 10.9 13.6 12.7 15.5" /></svg>
+    <span class="when-open" aria-hidden="true">Hide</span><span class="when-closed" aria-hidden="true">Contents</span>
+  </button>
+  <nav class="rail" id="rail" aria-label="Sections">
+    {sections.map((s) => <a href={`#${s.slug}`}>{s.text}</a>)}
+  </nav>
+</div>
+<script is:inline>
+  // Before the first paint, so that a closed column never flashes open.
+  (function (button) {
+    button.hidden = false;
+    try { if (localStorage.getItem('contents-column') === 'closed') button.setAttribute('aria-expanded', 'false'); } catch (e) {}
+  })(document.currentScript.previousElementSibling.firstElementChild);
+</script>
 
 <script>
   const rail = document.querySelector<HTMLElement>('.rail');
+  const toggle = document.querySelector<HTMLButtonElement>('.rail-toggle');
+  toggle?.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    try { if (open) localStorage.removeItem('contents-column'); else localStorage.setItem('contents-column', 'closed'); } catch { /* not remembered, then */ }
+  });
   if (rail) {
     const links = [...rail.querySelectorAll('a')];
     const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
@@ -20,6 +44,7 @@ const { sections } = Astro.props;
     const update = () => {
       waiting = false;
       if (!rail.offsetParent) return;
+      toggle?.toggleAttribute('data-along', toggle.getBoundingClientRect().top < 17); // (it sticks at 16px)
       const line = innerHeight * .3;
       const at = Math.max(first, heads.findLastIndex((h) => h && h.getBoundingClientRect().top < line));
       if (at === now) return;
@@ -39,8 +64,22 @@ const { sections } = Astro.props;
 </script>
 
 <style>
-  .rail { position: sticky; top: 32px; max-height: calc(100vh - 64px); overflow-y: auto; scrollbar-width: none; margin-top: 5px; /* the first name level with the post's first line */ border-left: 1px solid var(--c-rule); font-size: 13.5px; line-height: 1.38; }
-  :global(.reading:has(.prose.post > h2:first-child)) .rail { margin-top: 45px; } /* …or with its heading, if it opens with one */
+  /* The arrow's row is 26px; under it, the first name is level with the post's first line… */
+  .rail-box { position: sticky; top: 16px; margin-top: -21px; }
+  :global(.reading:has(.prose.post > h2:first-child)) .rail-box { margin-top: 19px; } /* …or with its heading, if it opens with one */
+  .rail-toggle { appearance: none; position: relative; display: flex; align-items: center; gap: 5px; height: 26px; margin: 0; padding: 0 8px 4px 0; border: 0; background: none; color: var(--c-mute); font: 13.5px/1 var(--serif); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .rail-toggle[hidden] { display: none; }
+  .rail-toggle::after { content: ""; position: absolute; inset: -8px -8px -2px; } /* easier to hit */
+  .rail-toggle svg { width: 13px; height: 13px; margin-left: -4px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+  .rail-toggle:hover { color: var(--c-accent); }
+  .rail-toggle:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 3px; }
+  .rail-toggle[aria-expanded="true"] .when-closed, .rail-toggle[aria-expanded="false"] .when-open { display: none; }
+  .rail-toggle[aria-expanded="false"] svg { transform: rotate(180deg); }
+  .rail-toggle span { transition: opacity .15s; }
+  .rail-toggle:not(:hover, :focus-visible) .when-open, .rail-toggle[data-along]:not(:hover, :focus-visible) .when-closed { opacity: 0; }
+
+  .rail { position: relative; max-height: calc(100vh - 74px); overflow-y: auto; scrollbar-width: none; border-left: 1px solid var(--c-rule); font-size: 13.5px; line-height: 1.38; transition: opacity .18s, transform .18s, visibility 0s; }
+  .rail-toggle[aria-expanded="false"] + .rail { opacity: 0; visibility: hidden; transform: translateX(-8px); transition: opacity .18s, transform .18s, visibility 0s .18s; }
   .rail::-webkit-scrollbar { display: none; }
   .rail a { display: block; padding: 5px 0 5px 13px; margin-left: -1px; border-left: 2px solid transparent; text-decoration: none; color: var(--c-mute); text-wrap: pretty; }
   .rail a:first-child { padding-top: 1px; }
