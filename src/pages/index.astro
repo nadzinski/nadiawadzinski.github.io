@@ -94,6 +94,7 @@ const sections = [
               <time datetime={isoDate(p.data.date)}>{isoDate(p.data.date)}</time>
               <a href={postUrl(p)}>{p.data.title}{p.data.draft && <span class="draft"> draft</span>}</a>
               <span class="also">{p.data.topics.join(', ')}</span>
+              {p.data.description && <p>{p.data.description}</p>}
             </li>
           ))}
         </ul>
@@ -184,6 +185,7 @@ const sections = [
   ul.posts a { text-decoration: none; font-size: 16.5px; line-height: 1.4; }
   ul.posts a:hover { text-decoration: underline; text-decoration-color: var(--c-accent); }
   ul.posts .also { font-family: var(--mono); font-size: 12px; color: var(--c-mute); white-space: nowrap; }
+  ul.posts p { grid-column: 2 / -1; margin: -10px 0 2px; font-size: 15px; line-height: 1.5; color: var(--c-soft); text-wrap: pretty; }
   .draft { font-family: var(--mono); font-size: 11px; color: var(--c-str); }
 
   .proj { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
@@ -207,6 +209,7 @@ const sections = [
     .name { font-size: 19px; }
     ul.posts li { grid-template-columns: 1fr; gap: 1px; padding: 10px 0; }
     ul.posts .also { white-space: normal; }
+    ul.posts p { grid-column: 1; grid-row: 3; margin: 5px 0 3px; }
     .proj { grid-template-columns: 1fr; }
   }
 </style>
