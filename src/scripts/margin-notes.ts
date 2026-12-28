@@ -80,13 +80,52 @@ function textNodes(block: Element) {
 }
 /** Same length as `s`, so that places in one are places in the other. */
 const straight = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s/g, ' ');
-const findWords = (block: Element, words: string): Place | null => {
-  for (const n of textNodes(block)) {
-    const at = straight(n.data).indexOf(straight(words));
-    if (at >= 0) return [n, at];
-  }
-  return null;
+/** Where words start and end in a block. They can run through italics or bold: “assume *causality*”. */
+const findWords = (block: Element, words: string): [Place, Place] | null => {
+  const nodes = textNodes(block);
+  const at = straight(nodes.map((n) => n.data).join('')).indexOf(straight(words));
+  if (at < 0) return null;
+  const find = (offset: number, atEnd: boolean): Place => {
+    for (const n of nodes) {
+      if (atEnd ? offset <= n.length : offset < n.length) return [n, offset];
+      offset -= n.length;
+    }
+    throw new Error('Past the end of the block');
+  };
+  return [find(at, false), find(at + words.length, true)];
 };
+/**
+ * Put words into `link`, whole elements at a time, so that taking the link out
+ * leaves the text as it was. False if they start or stop partway through
+ * italics, say, or have a link among them.
+ */
+function wrap([from, to]: [Place, Place], link: Element): boolean {
+  let first: Node = from[0], last: Node = to[0];
+  if (first === last) {
+    const words = from[0].splitText(from[1]);
+    words.splitText(to[1] - from[1]);
+    words.replaceWith(link);
+    link.firstElementChild!.append(words);
+    return true;
+  }
+  if (from[1]) first = from[0].splitText(from[1]);
+  if (to[1] < to[0].length) to[0].splitText(to[1]);
+  const range = document.createRange();
+  range.setStartBefore(first);
+  range.setEndAfter(last);
+  const all = range.commonAncestorContainer;
+  while (first.parentNode !== all && !first.previousSibling) first = first.parentNode!;
+  while (last.parentNode !== all && !last.nextSibling) last = last.parentNode!;
+  const inside: Node[] = [];
+  for (let n: Node | null = first; n; n = n === last ? null : n.nextSibling) inside.push(n);
+  if (first.parentNode !== all || last.parentNode !== all || inside.some((n) => n instanceof Element && (n.matches('a, sup') || n.querySelector('a, sup')))) {
+    all.normalize();
+    return false;
+  }
+  all.insertBefore(link, first);
+  link.firstElementChild!.append(...inside);
+  return true;
+}
 /** A formula, link or footnote marker can hold a full stop that ends nothing. */
 const inPiece = (n: Text) => !!n.parentElement!.closest('.math, a, sup');
 
@@ -151,24 +190,20 @@ function build(prose: HTMLElement) {
     const block = (wanted && near.find((b) => findWords(b, wanted))) || near[0];
     if (!block) continue;
     const at = wanted ? findWords(block, wanted) : null;
-    let link: Note['link'] = null;
-    if (at) {
-      const words = at[0].splitText(at[1]);
-      words.splitText(wanted.length);
-      link = el('a', { class: 'mn-word', href: '#', role: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', 'aria-description': 'opens a margin note' }, el('span'));
-      words.replaceWith(link);
-      link.firstElementChild!.append(words);
+    let link: Note['link'] = el('a', { class: 'mn-word', href: '#', role: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', 'aria-description': 'opens a margin note' }, el('span'));
+    if (at && wrap(at, link)) {
       const a = link;
       undo.push(() => { const p = a.parentNode; a.replaceWith(...a.firstElementChild!.childNodes); p?.normalize(); });
-    } else if (wanted && import.meta.env.DEV) {
-      console.warn(`[margin note] “${wanted}” isn't in the note's section, so the note marks its whole paragraph.`);
+    } else {
+      link = null;
+      if (wanted && import.meta.env.DEV) console.warn(`[margin note] “${wanted}” ${at ? 'starts or stops partway through a piece of the text, or has a link in it' : "isn't in the note's section"}, so the note marks its whole paragraph.`);
     }
     // With words to tap, the brace is a second way in to the same note, so only the words are announced.
     const brace = el('button', { class: 'mn-brace', type: 'button', ...(link ? { 'aria-hidden': 'true', tabindex: '-1' } : { 'aria-label': 'Margin note on this paragraph', 'aria-expanded': 'false', 'aria-haspopup': 'dialog' }) });
     block.classList.add('mn-block');
     block.append(brace);
     undo.push(() => { brace.remove(); block.classList.remove('mn-block'); });
-    notes.push({ src, words: at ? wanted : '', block, link, brace, from: [textNodes(block)[0], 0], to: [textNodes(block).at(-1)!, Infinity], height: 0 });
+    notes.push({ src, words: link ? wanted : '', block, link, brace, from: [textNodes(block)[0], 0], to: [textNodes(block).at(-1)!, Infinity], height: 0 });
   }
   if (!notes.length) return () => {};
   // Only now, with every note's words split off, do places in the text stay put.

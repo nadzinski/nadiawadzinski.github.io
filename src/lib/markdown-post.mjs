@@ -119,7 +119,7 @@ export function transformNotes(tree, lost = () => {}) {
   // A div, not an aside: Firefox's reader view takes asides out.
   const aside = (margins) => el('marginNotes', 'div', { className: ['margin-notes'], role: 'note' },
     margins.map(({ body, words }) => el('marginNote', 'p', words ? { dataWords: words } : {}, body)));
-  let section = [], wanted = []; // the text since the last heading, and the words its notes are about
+  let section = [], wanted = []; // the text of each paragraph since the last heading, and the words its notes are about
   const endSection = () => {
     for (const words of wanted) if (!section.some((t) => straight(t).includes(straight(words)))) lost(words);
     section = [];
@@ -140,7 +140,7 @@ export function transformNotes(tree, lost = () => {}) {
       }
       const { out, margins } = splitNotes(node.children, footnote);
       node.children = out;
-      section.push(...out.flatMap(texts));
+      section.push(out.flatMap(texts).join(''));
       wanted.push(...margins.flatMap((m) => m.words ?? []));
       if (!margins.length) kept.push(node);
       // A note on its own line belongs to the passage before it.
