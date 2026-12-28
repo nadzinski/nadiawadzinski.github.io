@@ -9,6 +9,11 @@
 .prose ul, .prose ol { padding-left: 1.3em; margin: 0 0 1.05em; }
 .prose li { margin: .2em 0; }
 .prose blockquote { margin: 24px 0; padding: 2px 0 2px 18px; border-left: 2px solid var(--c-accent); color: var(--c-soft); }
+/* A quote right under a heading is an epigraph: small, indented, its source on a line of its own. */
+.prose h2 + blockquote { margin: 20px 0 30px clamp(24px, 6%, 40px); padding: 0; border: 0; font-size: 15.5px; line-height: 1.6; font-style: italic; }
+.prose h2 + blockquote p { margin: 0; }
+.prose h2 + blockquote p:last-child:not(:first-child) { margin-top: 5px; font-size: 14px; font-style: normal; color: var(--c-mute); }
+.prose h2 + blockquote a { color: inherit; font-weight: inherit; }
 .prose hr { border: 0; border-top: 1px solid var(--c-rule); margin: 36px 0; }
 .prose :not(pre) > code { font-family: var(--mono); font-size: .86em; background: var(--c-code); padding: .1em .35em; border-radius: 2px; }
 .prose pre { margin: 26px 0 28px; padding: 18px 20px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.65; tab-size: 4; border-radius: 0; }
