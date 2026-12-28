@@ -33,6 +33,16 @@
    breakpoint (42rem, below) is also in src/components/FigureWidgets.astro,
    which draws interactive figures in the matching arrangement. */
 .prose .fig-phone { display: none; }
+/* A drawing on its way (src/components/FigureDrawings.astro): its frame, exactly
+   as big as it will be. Without JavaScript an image stands there instead, on
+   paper, since its lines don't change colour in dark mode. */
+.prose .fig-wait { box-sizing: content-box; width: calc(100% - 2px); background: var(--c-fig); border: 1px solid var(--c-rule); }
+@media (scripting: none) { .prose .fig-wait { display: none; } .prose noscript img { background: #fbfbf9; } }
+/* Printed at the other width, a figure whose drawing for it was never needed prints the one that's there. */
+@media print {
+  .prose .fig-reading[data-drawing]:has(+ .fig-phone:not([data-drawing])) { display: none; }
+  .prose .fig-reading[data-drawing] + .fig-phone:not([data-drawing]) { display: block; }
+}
 /* Interactive figures (src/components/FigureWidgets.astro): once the live figure
    is in, its static SVGs stay in the page for print, and print instead of it. */
 @media screen { .prose .fig-art.live > :not(.fig-live) { display: none; } }
@@ -101,4 +111,8 @@
 @media (max-width: 42rem) {
   .prose .fig-reading { display: none; }
   .prose .fig-phone { display: block; }
+  @media print {
+    .prose .fig-phone[data-drawing] { display: none; }
+    .prose .fig-reading:not([data-drawing]):has(+ .fig-phone[data-drawing]) { display: block; }
+  }
 }

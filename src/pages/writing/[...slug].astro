@@ -4,6 +4,7 @@ import Base from '../../layouts/Base.astro';
 import Editable from '../../components/Editable.astro';
 import SiteBar from '../../components/SiteBar.astro';
 import PostBody from '../../components/PostBody.astro';
+import FigureDrawings from '../../components/FigureDrawings.astro';
 import FigureWidgets from '../../components/FigureWidgets.astro';
 import MarginNotes from '../../components/MarginNotes.astro';
 import ContentsRail from '../../components/ContentsRail.astro';
@@ -30,6 +31,7 @@ const sections = headings.filter((h) => h.depth === 2 && h.slug !== 'footnote-la
 const minutes = readingMinutes(post.body);
 // Interactive figures need their loader; posts without any get no script for them.
 const widgets = hasWidgets(post.id, post.body ?? '');
+const drawings = /^::figure\[/im.test(post.body ?? '');
 const preview = previewImage(post.id);
 const marginNotes = /\[\^margin\b/i.test(post.body ?? '');
 ---
@@ -77,6 +79,7 @@ const marginNotes = /\[\^margin\b/i.test(post.body ?? '');
       </div>
     )}
   </Editable>
+  {drawings && <FigureDrawings />}
   {widgets && <FigureWidgets />}
 </Base>
 

@@ -40,6 +40,8 @@ Extras:
   `src/figures/<post>/latency-chart-reading.svg` (and `-phone.svg` on narrow screens).
   Text after it on the same line becomes the caption. Until the SVG exists, drafts show a
   "Not drawn yet" box; a published post with a missing drawing fails the build.
+  The first few drawings are in the page itself; the others have their place kept and are fetched in the
+  background, before the reader gets there (`src/components/FigureDrawings.astro`), so that the page stays small.
   An interactive figure is written the same way (see "Interactive figures" below).
 - **Link previews.** `description:` in the front matter is the line under the title in search results and
   shared links. `src/figures/<post>/preview.png` (1200 × 630), if there is one, is the picture shown with them;

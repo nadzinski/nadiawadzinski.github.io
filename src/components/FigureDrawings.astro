@@ -1,0 +1,96 @@
+---
+// Brings in a post's drawings. Together they're far bigger than its text, so
+// only the first few are in the page itself (src/lib/figures.ts). Each of the
+// others has its place kept, at its exact size, in a <div data-drawing="URL">,
+// and this fetches the SVG and puts it there. The aim is that nobody notices:
+//
+//   - It starts as soon as the text is there, and goes on until every drawing
+//     for this width of screen is in, so they're ready before the reader is.
+//   - Nearest first, and what's ahead before what's behind.
+//   - A tap on a link within the post, such as in the contents, puts the
+//     drawings it leads to at the front at once, while the page still glides
+//     there. Those on their way to somewhere far off are stopped, to come later.
+//   - A drawing that does arrive in front of the reader fades in.
+//
+// The drawings are put into the page, not shown as images, so that they follow
+// the page's colours, dark mode included. Without JavaScript they are images
+// (<noscript>). The script is in the page, so there's no file that can fail to load.
+---
+<script is:inline>
+  (function () {
+    var PHONE = matchMedia('(max-width: 42rem)'), CALM = matchMedia('(prefers-reduced-motion: reduce)'); // 42rem: as in prose.css
+    var AT_ONCE = 6, busy = 0, waiting = false;
+    var places = Array.from(document.querySelectorAll('.prose [data-drawing]'));
+    var idle = window.requestIdleCallback ? function (f) { requestIdleCallback(f, { timeout: 300 }); } : function (f) { setTimeout(f, 0); };
+
+    /** How far a drawing is from the screen: 0 on it, Infinity if it's for the other width. */
+    function distance(d) {
+      if (d.matches(PHONE.matches ? '.fig-reading' : '.fig-phone')) return Infinity;
+      if (!d.offsetParent) return 1e9; // under a live figure: only printed, so last
+      var r = d.getBoundingClientRect();
+      return r.top > innerHeight ? r.top - innerHeight : r.bottom < 0 ? -2 * r.bottom : 0;
+    }
+    function put(d, svg) {
+      var seen = distance(d) === 0;
+      d.innerHTML = svg;
+      d.removeAttribute('data-drawing');
+      if (seen && d.animate && !CALM.matches) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    }
+    function load(d, priority) {
+      busy++;
+      d.asked = true;
+      d.stop = new AbortController();
+      fetch(d.getAttribute('data-drawing'), { priority: priority, signal: d.stop.signal }).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.text();
+      }).then(function (svg) {
+        d.stop = null;
+        places.splice(places.indexOf(d), 1);
+        if (distance(d) === 0) put(d, svg); else idle(function () { put(d, svg); });
+      }).catch(function (error) {
+        if (error.name === 'AbortError') { d.asked = false; return; }
+        // Lost connection: again a little later, and a little later still.
+        d.tries = (d.tries || 0) + 1;
+        setTimeout(function () { d.asked = false; next(); }, Math.min(30, Math.pow(2, d.tries)) * 500);
+      }).then(function () { busy--; next(); });
+    }
+    function next() {
+      while (busy < AT_ONCE) {
+        var best = null, least = Infinity;
+        places.forEach(function (d) {
+          var far = d.asked ? Infinity : distance(d);
+          if (far < least) { best = d; least = far; }
+        });
+        if (!best) return;
+        load(best, least ? 'low' : 'high');
+      }
+    }
+    /** These don't wait their turn, and get the connection to themselves. */
+    function first(wanted) {
+      var now = wanted.filter(function (d) { return !d.asked; });
+      if (now.length) places.forEach(function (d) { if (d.asked && d.stop && wanted.indexOf(d) < 0 && distance(d) > 2 * innerHeight) d.stop.abort(); });
+      now.forEach(function (d) { load(d, 'high'); });
+    }
+    var y = scrollY;
+    function look() {
+      // Gliding or flung past: wait until it slows down, and see where that is.
+      var fast = Math.abs(scrollY - y) > innerHeight * .2;
+      y = scrollY;
+      if (fast) { requestAnimationFrame(look); return; }
+      waiting = false;
+      first(places.filter(function (d) { return distance(d) < innerHeight; }));
+      next();
+    }
+    function soon() { if (!waiting && places.length) { waiting = true; requestAnimationFrame(look); } }
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="#"]'), to = a && a.hash.length > 1 && document.getElementById(decodeURIComponent(a.hash.slice(1)));
+      if (!to) return;
+      var top = to.getBoundingClientRect().top;
+      first(places.filter(function (d) { var r = d.getBoundingClientRect(); return distance(d) < 1e9 && r.bottom > top - 80 && r.top < top + innerHeight; }));
+    }, true);
+    next();
+    addEventListener('scroll', soon, { passive: true });
+    addEventListener('online', function () { places.forEach(function (d) { d.asked = false; }); soon(); });
+    PHONE.addEventListener('change', soon);
+  })();
+</script>

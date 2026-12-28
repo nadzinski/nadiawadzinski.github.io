@@ -43,7 +43,7 @@ function annotatedLlmPassthrough() {
 /**
  * src/lib/figures.ts imports every interactive figure's bundle
  * (src/figures/<post>/<name>.widget.js) and every preview picture
- * (src/figures/<post>/preview.png) by URL, so a build copies each one into
+ * (src/figures/<post>/preview.png), and every drawing, by URL, so a build copies each one into
  * _astro/, including those of drafts it doesn't build. After the build, remove
  * the ones no page uses, so a build without drafts holds nothing of them.
  */
@@ -53,11 +53,11 @@ function unusedFigureFiles() {
     hooks: {
       'astro:build:done': async ({ dir, logger }) => {
         const out = fileURLToPath(dir);
-        const files = (await readdir(join(out, '_astro')).catch(() => [])).filter((f) => /\.widget\.[\w-]+\.js$|^preview\.[\w-]+\.png$/.test(f));
+        const files = (await readdir(join(out, '_astro')).catch(() => [])).filter((f) => /\.widget\.[\w-]+\.js$|^preview\.[\w-]+\.png$|-(reading|phone)\.[\w-]+\.svg$/.test(f));
         if (!files.length) return;
         const pages = (await readdir(out, { recursive: true })).filter((f) => f.endsWith('.html') && !f.startsWith('annotated-llm'));
         const used = new Set();
-        for (const page of pages) for (const m of (await readFile(join(out, page), 'utf8')).matchAll(/\/_astro\/([^"'\s]+\.widget\.[\w-]+\.js|preview\.[\w-]+\.png)/g)) used.add(m[1]);
+        for (const page of pages) for (const m of (await readFile(join(out, page), 'utf8')).matchAll(/\/_astro\/([^"'\s]+\.widget\.[\w-]+\.js|preview\.[\w-]+\.png|[\w-]+-(?:reading|phone)\.[\w-]+\.svg)/g)) used.add(m[1]);
         for (const f of files) {
           if (used.has(f)) continue;
           await rm(join(out, '_astro', f));
