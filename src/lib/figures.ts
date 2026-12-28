@@ -12,6 +12,7 @@
 // that use the figure load it.
 
 const files = import.meta.glob<string>('/src/figures/**/*.svg', { query: '?raw', import: 'default' });
+const previews = import.meta.glob<string>('/src/figures/*/preview.png', { query: '?url', import: 'default', eager: true });
 const widgets = import.meta.glob<string>('/src/figures/**/*.widget.js', { query: '?url', import: 'default', eager: true });
 
 const MARKER = /<span data-figure-art="([a-z0-9-]+)"><\/span>/g;
@@ -23,6 +24,12 @@ const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 const placeholder = (post: string, name: string) =>
   `<div class="fig-missing"><b>Not drawn yet:</b> <code>${name}</code><br>` +
   `It will show here once src/figures/${post}/${name}-reading.svg exists.</div>`;
+
+/** The picture shown with a link to the post, src/figures/<post>/preview.png (1200 × 630), if it has one. */
+export function previewImage(post: string) {
+  const src = previews[`/src/figures/${post}/preview.png`];
+  return src ? { src, width: 1200, height: 630 } : undefined;
+}
 
 /** True if the post's Markdown uses an interactive figure (one with a bundle), so its page needs FigureWidgets. */
 export function hasWidgets(post: string, markdown: string): boolean {

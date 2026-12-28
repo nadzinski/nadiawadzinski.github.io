@@ -7,11 +7,13 @@ import BackToTop from '../components/BackToTop.astro';
 interface Props {
   title?: string;
   description?: string;
+  /** The picture shown with a link to the page. */
+  image?: { src: string; width: number; height: number; alt?: string };
   /** Posts: the text and its margin notes in the middle of the window (.reading in global.css). */
   reading?: boolean;
 }
 const SITE = 'Nadia Wadzinski';
-const { title, description = await getTagline(), reading = false } = Astro.props;
+const { title, description = await getTagline(), image, reading = false } = Astro.props;
 const fullTitle = title ? `${title} · ${SITE}` : SITE;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const blog = await hasPosts();
@@ -30,6 +32,15 @@ const blog = await hasPosts();
     <meta property="og:title" content={title ?? SITE} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
+    {image && (
+      <>
+        <meta property="og:image" content={new URL(image.src, Astro.site)} />
+        <meta property="og:image:width" content={String(image.width)} />
+        <meta property="og:image:height" content={String(image.height)} />
+        {image.alt && <meta property="og:image:alt" content={image.alt} />}
+        <meta name="twitter:card" content="summary_large_image" />
+      </>
+    )}
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet" />

@@ -27,6 +27,12 @@
 // where the figure is used (src/lib/figures.ts, src/components/FigureWidgets.astro)
 // and swaps the static drawing for it. The bundler is Rolldown, which comes with
 // Vite (Astro's bundler), so nothing extra is installed.
+//
+// Preview pictures. index.mjs can export `preview`, a function that draws the
+// picture shown with a link to the post: preview(pen) returns an SVG string,
+// 600 × 315, and this script writes it to src/figures/<post>/preview.png at
+// twice that, on the page's light background. The image library is Sharp,
+// which comes with Astro.
 import { writeFile, readFile, access, readdir, stat } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -150,6 +156,12 @@ for (const post of (await readdir(own, { withFileTypes: true })).filter((d) => d
     }
   }
   console.log(`${post}: ${(names.length ? names : Object.keys(figures)).join(', ')}`);
+  if (mod.preview && (!names.length || names.includes('preview'))) {
+    const { default: sharp } = await import('sharp');
+    const png = sharp(Buffer.from(mod.preview({ ...kit, style })), { density: 192 }).resize(1200, 630).flatten({ background: '#f6f6f3' }).png({ compressionLevel: 9 });
+    const { size } = await png.toFile(resolve(own, post, 'preview.png'));
+    console.log(`${post}: drew preview.png (${Math.round(size / 1024)} kB)`);
+  }
   for (const [name, file] of Object.entries(mod.widgets ?? {})) {
     if (names.length && !names.includes(name)) continue;
     if (!figures[name]) console.warn(`${post}: the interactive figure ${name} has no static drawing in index.mjs, which readers without JavaScript, feed readers and print need.`);

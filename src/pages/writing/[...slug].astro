@@ -11,7 +11,7 @@ import ContentsMenu from '../../components/ContentsMenu.astro';
 import ContentsButton from '../../components/ContentsButton.astro';
 import '../../styles/prose.css';
 import { getPostPages, postUrl, isoDate, readingMinutes, type Post } from '../../lib/posts';
-import { hasWidgets } from '../../lib/figures';
+import { hasWidgets, previewImage } from '../../lib/figures';
 
 export async function getStaticPaths() {
   const posts = await getPostPages();
@@ -30,9 +30,10 @@ const sections = headings.filter((h) => h.depth === 2 && h.slug !== 'footnote-la
 const minutes = readingMinutes(post.body);
 // Interactive figures need their loader; posts without any get no script for them.
 const widgets = hasWidgets(post.id, post.body ?? '');
+const preview = previewImage(post.id);
 const marginNotes = /\[\^margin\b/i.test(post.body ?? '');
 ---
-<Base title={post.data.title} description={post.data.description} reading>
+<Base title={post.data.title} description={post.data.description} image={preview && { ...preview, alt: post.data.previewAlt }} reading>
   <SiteBar back={{ href: "/#writing", label: "Writing" }}>{sections.length > 1 && <ContentsButton />}</SiteBar>
   {sections.length > 1 && <ContentsMenu sections={sections} />}
   {marginNotes && <MarginNotes />}
