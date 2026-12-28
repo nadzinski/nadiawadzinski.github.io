@@ -44,7 +44,8 @@ Extras:
   background, before the reader gets there (`src/components/FigureDrawings.astro`), so that the page stays small.
   An interactive figure is written the same way (see "Interactive figures" below).
 - **Link previews.** `description:` in the front matter is the line under the title in search results and
-  shared links. `src/figures/<post>/preview.png` (1200 × 630), if there is one, is the picture shown with them;
+  shared links, and under the title on the homepage, unless the post has a longer `homeDescription:` for that.
+  `src/figures/<post>/preview.png` (1200 × 630), if there is one, is the picture shown with them;
   say what it shows in `previewAlt:`. `npm run figures` draws it if the post's `index.mjs` exports `preview`.
 - **Margin notes and footnotes** use the Inference Engineering Primer's syntax:
   `text.[^margin: An aside.]` puts the note to the right of its paragraph;

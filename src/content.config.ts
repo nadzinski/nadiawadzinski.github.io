@@ -12,6 +12,8 @@ const writing = defineCollection({
     date: z.coerce.date(),
     topics: z.array(z.enum(TOPIC_NAMES)).min(1),
     description: z.string().optional(),
+    // A longer description for the homepage's list; without one it shows `description`.
+    homeDescription: z.string().optional(),
     // What the preview picture shows (src/figures/<post>/preview.png), for people who can't see it.
     previewAlt: z.string().optional(),
     popular: z.boolean().default(false),

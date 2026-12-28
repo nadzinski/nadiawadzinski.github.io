@@ -94,7 +94,7 @@ const sections = [
               <time datetime={isoDate(p.data.date)}>{isoDate(p.data.date)}</time>
               <a href={postUrl(p)}>{p.data.title}{p.data.draft && <span class="draft"> draft</span>}</a>
               <span class="also">{p.data.topics.join(', ')}</span>
-              {p.data.description && <p>{p.data.description}</p>}
+              {(p.data.homeDescription ?? p.data.description) && <p>{p.data.homeDescription ?? p.data.description}</p>}
             </li>
           ))}
         </ul>
