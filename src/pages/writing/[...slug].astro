@@ -11,7 +11,7 @@ import ContentsRail from '../../components/ContentsRail.astro';
 import ContentsMenu from '../../components/ContentsMenu.astro';
 import ContentsButton from '../../components/ContentsButton.astro';
 import '../../styles/prose.css';
-import { getPostPages, postUrl, isoDate, readingMinutes, type Post } from '../../lib/posts';
+import { getPostPages, postUrl, isoDate, type Post } from '../../lib/posts';
 import { hasWidgets, previewImage } from '../../lib/figures';
 
 export async function getStaticPaths() {
@@ -28,7 +28,6 @@ const { post, newer, older } = Astro.props;
 const { Content, headings } = await render(post);
 // Leave out the heading of the generated footnote list.
 const sections = headings.filter((h) => h.depth === 2 && h.slug !== 'footnote-label');
-const minutes = readingMinutes(post.body);
 // Interactive figures need their loader; posts without any get no script for them.
 const widgets = hasWidgets(post.id, post.body ?? '');
 const drawings = /^::figure\[/im.test(post.body ?? '');
@@ -46,7 +45,7 @@ const marginNotes = /\[\^margin\b/i.test(post.body ?? '');
       <div>
         <p class="crumb"><a href="/#writing">Writing</a>{post.data.draft && <span class="draft"> · draft</span>}</p>
         <h1>{post.data.title}</h1>
-        <p class="meta"><span><time datetime={isoDate(post.data.date)}>{isoDate(post.data.date)}</time></span>{post.data.topics.map((t) => <span>{t}</span>)}<span>{minutes} min read</span></p>
+        <p class="meta"><span><time datetime={isoDate(post.data.date)}>{isoDate(post.data.date)}</time></span>{post.data.topics.map((t) => <span>{t}</span>)}</p>
       </div>
     </div>
 

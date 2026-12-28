@@ -34,8 +34,3 @@ export async function hasPosts(): Promise<boolean> {
 export const postUrl = (p: Post) => `/writing/${p.id}/`;
 
 export const isoDate = (d: Date) => d.toISOString().slice(0, 10);
-
-export function readingMinutes(body: string | undefined): number {
-  const words = (body ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.round(words / 230));
-}
